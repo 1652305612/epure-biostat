@@ -1,0 +1,19 @@
+Group,Response,Age,Marker,Sex,Outcome
+Control,10.2,22,3.1,F,No
+Control,11.5,24,3.4,M,No
+Control,9.8,21,2.8,F,Yes
+Control,12.1,25,3.9,M,No
+Control,10.9,23,3.5,F,No
+Control,11.3,26,3.7,M,No
+Treatment A,14.2,22,4.7,F,Yes
+Treatment A,15.1,25,5.1,M,Yes
+Treatment A,13.9,24,4.2,F,No
+Treatment A,16.4,27,5.8,M,Yes
+Treatment A,15.7,28,5.4,F,Yes
+Treatment A,14.8,23,4.9,M,No
+Treatment B,17.2,24,6.1,F,Yes
+Treatment B,18.5,28,6.6,M,Yes
+Treatment B,16.9,25,5.9,F,Yes
+Treatment B,19.3,29,7.2,M,Yes
+Treatment B,18.1,26,6.4,F,No
+Treatment B,,27,6.0,M,Yes
