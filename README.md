@@ -1,6 +1,6 @@
 # Épure Biostat｜生物統計工作室
 
-原創精品風格的生物統計與科學繪圖網頁。所有使用者資料在瀏覽器記憶體中處理；不設伺服器、帳號或資料庫。首頁的線條圖是設計插圖，不是實驗結果。`sample.csv` 完全為合成資料。
+原創精品風格的生物統計與科學繪圖網頁。所有使用者資料在瀏覽器記憶體中處理；不設伺服器、帳號或資料庫。首頁的光學儀器為原創概念插圖，不是實驗結果。`sample.csv` 完全為合成資料。
 
 ## 路線 A：本地測試 → GitHub → GitHub Pages
 
@@ -29,6 +29,8 @@ node serve.cjs
 5. 下載 PNG（150/300/600 DPI）與 SVG（文字轉路徑確保外觀可攜性）。圖表是否符合投稿規範，仍須依期刊要求核對。清除資料按鈕將終止 worker 並清理目前工作階段。
 
 ## 技術與限制
+
+- Edition II 的光學主視覺為自製 SVG，Jost 字型採 SIL Open Font License（授權文件位於 `assets/JOST-LICENSE.txt`）；沒有引用其他品牌的商標或圖片。
 
 - HTML/CSS/JavaScript、Web Worker；Pyodide 0.27.7 在瀏覽器執行 Python。
 - SciPy 1.14.1、pandas 2.2.3、NumPy 2.0.2、Matplotlib 3.8.4、seaborn 0.13.2、openpyxl 3.1.5、xlrd 2.0.1。

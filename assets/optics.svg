@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" width="1600" height="1000" fill="none">
+<title>Épure original optical sculpture, a conceptual illustration</title>
+<defs>
+<radialGradient id="bg" cx=".72" cy=".44" r=".71"><stop stop-color="#36343b"/><stop offset=".47" stop-color="#17191d"/><stop offset="1" stop-color="#080a0d"/></radialGradient>
+<linearGradient id="metal" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#08090b"/><stop offset=".13" stop-color="#535052"/><stop offset=".22" stop-color="#b4aa9a"/><stop offset=".29" stop-color="#36343a"/><stop offset=".38" stop-color="#111318"/><stop offset=".6" stop-color="#54545b"/><stop offset=".73" stop-color="#c3b598"/><stop offset=".82" stop-color="#39363b"/><stop offset="1" stop-color="#06070a"/></linearGradient>
+<linearGradient id="rim" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#29262b"/><stop offset=".22" stop-color="#ac9580"/><stop offset=".36" stop-color="#ebdec7"/><stop offset=".41" stop-color="#675c55"/><stop offset=".59" stop-color="#121217"/><stop offset=".74" stop-color="#5c606a"/><stop offset=".93" stop-color="#9b989c"/><stop offset="1" stop-color="#15171d"/></linearGradient>
+<radialGradient id="glass" cx=".38" cy=".27" r=".82"><stop stop-color="#5a6b7d"/><stop offset=".22" stop-color="#273a4b"/><stop offset=".49" stop-color="#171c2a"/><stop offset=".75" stop-color="#0b0d13"/><stop offset="1" stop-color="#1e222d"/></radialGradient>
+<radialGradient id="core" cx=".32" cy=".3"><stop stop-color="#eee0ba"/><stop offset=".06" stop-color="#9eaec1"/><stop offset=".16" stop-color="#425267"/><stop offset=".33" stop-color="#212c42"/><stop offset=".72" stop-color="#090d17"/><stop offset="1" stop-color="#111921"/></radialGradient>
+<linearGradient id="highlight" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f0dfbd" stop-opacity=".85"/><stop offset=".24" stop-color="#d1c4ab" stop-opacity=".1"/><stop offset=".46" stop-color="#a3b6c6" stop-opacity=".45"/><stop offset=".62" stop-color="#bfbfc9" stop-opacity=".02"/><stop offset=".95" stop-color="#ffe5ad" stop-opacity=".6"/></linearGradient>
+<linearGradient id="plane" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#18161c"/><stop offset=".45" stop-color="#222228"/><stop offset="1" stop-color="#0a0c11"/></linearGradient>
+<filter id="shadow" x="-50%" y="-60%" width="200%" height="240%"><feGaussianBlur stdDeviation="32"/></filter>
+<filter id="fine" x="-20%" y="-20%" width="140%" height="140%"><feTurbulence type="fractalNoise" baseFrequency=".92" numOctaves="3" stitchTiles="stitch" result="n"/><feColorMatrix in="n" type="saturate" values="0"/><feComponentTransfer><feFuncA type="linear" slope=".11"/></feComponentTransfer><feBlend in="SourceGraphic" mode="soft-light"/></filter>
+<clipPath id="lens"><ellipse cx="0" cy="0" rx="251" ry="325"/></clipPath>
+<pattern id="knurl" width="13" height="13" patternUnits="userSpaceOnUse" patternTransform="rotate(27)"><path d="M1 0V13M4 0V13" stroke="#f5e8ce" stroke-opacity=".14" stroke-width="1"/><path d="M9 0V13" stroke="#07080c" stroke-opacity=".7" stroke-width="2"/></pattern>
+</defs>
+<path fill="url(#bg)" d="M0 0H1600V1000H0z"/>
+<g opacity=".37"><path d="M0 840L1600 566V1000H0z" fill="url(#plane)"/><path d="M0 845L1600 572" stroke="#99928b" stroke-opacity=".3"/><path d="M0 872L1600 603" stroke="#99928b" stroke-opacity=".08"/></g>
+<ellipse cx="1075" cy="827" rx="575" ry="101" fill="#000" opacity=".85" filter="url(#shadow)"/>
+<g transform="translate(1042 474) rotate(-22 0 0)" filter="url(#fine)">
+ <g transform="translate(169 37)"><ellipse rx="298" ry="370" fill="#0d0d11" stroke="#3d3c41" stroke-width="3"/><ellipse rx="290" ry="358" fill="url(#metal)"/><ellipse rx="273" ry="342" fill="#101116"/></g>
+ <path d="M-145-329Q-4-376 167-322C286-275 376-97 365 58C353 206 265 335 147 365L-37 355C126 319 202 183 213 3C224-159 160-304-145-329Z" fill="url(#metal)" stroke="#5c595a" stroke-width="2"/>
+ <path d="M-70-352L90-342C246-293 333-145 326 11C320 181 237 307 103 359L-50 360C112 316 194 181 199 3C205-169 119-302-70-352Z" fill="url(#knurl)"/>
+ <g opacity=".4" stroke="#e5d5bc" stroke-width="1"><path d="M74-347C249-305 340-124 331 8S254 314 99 362"/><path d="M95-343C266-297 354-111 344 22S269 310 119 363"/><path d="M116-337C286-283 369-97 354 36S281 315 139 365"/></g>
+ <ellipse rx="306" ry="388" fill="#17191e" stroke="#7e7772" stroke-width="2"/>
+ <ellipse rx="298" ry="380" fill="url(#rim)"/>
+ <ellipse rx="282" ry="365" fill="url(#metal)" stroke="#090b0c" stroke-width="3"/>
+ <ellipse rx="273" ry="353" fill="url(#knurl)" stroke="#c0b8aa" stroke-opacity=".3"/>
+ <ellipse rx="262" ry="338" fill="#0a0b10" stroke="#545158" stroke-width="2"/>
+ <ellipse rx="251" ry="325" fill="url(#glass)"/>
+ <g clip-path="url(#lens)">
+  <ellipse cx="0" cy="0" rx="212" ry="277" stroke="#7d8fa3" stroke-opacity=".56" stroke-width="3"/>
+  <ellipse rx="195" ry="250" fill="#141a26" fill-opacity=".65" stroke="#596a82" stroke-opacity=".7" stroke-width="2"/>
+  <ellipse rx="171" ry="217" fill="url(#core)" stroke="#a4b7cf" stroke-opacity=".27" stroke-width="2"/>
+  <ellipse rx="157" ry="201" stroke="#8d7381" stroke-opacity=".39"/>
+  <ellipse rx="128" ry="165" stroke="#bac0b7" stroke-opacity=".18"/>
+  <ellipse rx="98" ry="125" stroke="#8193b5" stroke-opacity=".32"/>
+  <path d="M-240-216C-82-348 108-303 248-108L263-68C78-219-85-252-237-135Z" fill="#cdd5df" opacity=".12"/>
+  <path d="M-267 121C-107 297 115 327 273 133" stroke="#d7bca1" stroke-opacity=".32" stroke-width="3"/>
+  <path d="M-174-156C-80-231 53-225 126-161" stroke="#dce3ec" stroke-opacity=".5" stroke-width="3"/>
+  <path d="M-241-261C-179-210 -89-175 59-156L208-170L212-226C35-271-132-332-241-261Z" fill="#a8b2ca" opacity=".16"/>
+  <path d="M-165 196C-49 287 94 263 164 187" stroke="#d8cbaf" stroke-opacity=".28" stroke-width="2"/>
+  <ellipse cx="-84" cy="-134" rx="22" ry="13" fill="#f3e9d2" opacity=".64" filter="url(#shadow)"/>
+ </g>
+ <ellipse rx="252" ry="326" stroke="#b1a797" stroke-opacity=".88" stroke-width="2"/>
+ <ellipse rx="285" ry="368" stroke="url(#highlight)" stroke-width="2"/>
+ <ellipse rx="302" ry="384" stroke="url(#highlight)" stroke-width="2"/>
+ <path d="M-298-38C-308-190-224-340-112-372" stroke="#f0dcc3" stroke-opacity=".75" stroke-width="2"/>
+ <path d="M265 179C219 285 123 368 23 382" stroke="#d9c7ab" stroke-opacity=".55" stroke-width="2"/>
+ <g fill="#c6bba6" font-family="Arial,sans-serif" font-size="12" letter-spacing="5" opacity=".85"><text x="-99" y="-338">ÉPURE / OPTICS</text><text x="-56" y="349">I N Q U I R Y</text></g>
+</g>
+<g opacity=".15" stroke="#c5baa7" stroke-width="1"><path d="M1342 900H1490M1490 852v48M1280 900h45M1505 900h95"/><path d="M70 90h180M70 90v48"/></g>
+<path fill="#08090d" opacity=".08" d="M0 0H1600V1000H0z"/>
+</svg>
