@@ -33,3 +33,23 @@ th.num,td.num{text-align:right;font-variant-numeric:tabular-nums}
 .plot-panel{position:relative}
 .plot-panel.stale img{opacity:.55;transition:opacity .2s}
 .plot-stale{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:2;background:#181b20ee;color:#f2e7d3;border:1px solid #bda987;padding:6px 14px;font-size:12px;white-space:nowrap;pointer-events:none}
+
+/* Multi-file, pagination, interactive chips, and expanded exports */
+.dataset-bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.ds-tab{display:inline-flex;align-items:center;border:1px solid #5a5955;background:#1a1c20}
+.ds-tab.active{border-color:#bda987;background:#262420}
+.ds-btn{border:0;background:transparent;color:#e6dfd2;font-size:13px;padding:7px 11px;min-height:36px}
+.ds-rm{border:0;border-left:1px solid #494845;background:transparent;color:#a8a296;font-size:15px;padding:0 9px;min-height:36px}
+.ds-rm:hover{color:#fff;background:#3a2825}
+.merge-box{margin-top:14px;padding:10px 14px;border:1px solid #4d4c49;background:#16181c}
+.merge-box .form-grid{margin:12px 0 14px}
+.chips-bar-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.chip-search{width:170px!important;min-height:32px!important;margin-top:0!important;padding:4px 9px!important;font-size:12px!important;background:#1b1d22;border:1px solid #5c5b59;color:#eee9df}
+button.chip{cursor:pointer;text-align:left;transition:border-color .2s,background .2s}
+button.chip:hover,button.chip.active{border-color:#bda987;background:#2c2a24;color:#fff}
+.column-detail{margin:10px 0 12px;padding:10px 14px;background:#181a1e;border-left:2px solid #bda987;font-size:13px;color:#e4ddd0;line-height:1.6}
+.pager{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:10px}
+.pager-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pager-size{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#bab8b0;font-weight:400}
+.pager-size select{width:auto;min-height:32px;margin-top:0;padding:4px 8px;font-size:12px;background:#1b1d22;border:1px solid #5c5b59;color:#eee9df}
+.export-buttons{display:flex;gap:8px;flex-wrap:wrap}
