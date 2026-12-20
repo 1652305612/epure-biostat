@@ -38,7 +38,7 @@ function runtime(text,kind){$('runtime-status').textContent=text;$('runtime-dot'
 function busy(v){
   state.busy=v;
   for(const c of controls)$(c).disabled=v||!state.data;
-  for(const c of ['file-input','demo','survival-demo','reset-data','sheet','run-merge'])$(c).disabled=v;
+  for(const c of ['file-input','demo','reset-data','sheet','run-merge'])$(c).disabled=v;
   for(const c of ['download-png','download-svg','download-pdf','download-tiff'])$(c).disabled=v||!state.plot;
   $('download-xlsx').disabled=v||!state.lastResult;
   $('download-html').disabled=v||(!state.lastResult&&!state.plot);
@@ -407,20 +407,6 @@ async function loadFiles(files){
 }
 
 $('file-input').addEventListener('change',e=>{if(e.target.files.length)loadFiles(e.target.files);e.target.value='';});
-$('survival-demo').addEventListener('click',async()=>{
-  if(state.busy)return;
-  try{
-    const response=await fetch('survival.csv');
-    if(!response.ok)throw Error('範例載入失敗');
-    await loadFiles([new File([await response.blob()],'survival.csv',{type:'text/csv'})]);
-    if(!getCol('Status')||!getCol('Time'))return;
-    $('method').value='km';analysisFields();
-    $('x').value='Time';analysisFields();$('y').value='Status';
-    $('y').dispatchEvent(new Event('change'));$('event-val').value='1';$('km-group').value='Mutation';
-    $('plot-type').value='km';plotFields('Time','Status','1','Mutation');
-    msg('已選好模擬資料的時間、事件與突變組別，可直接分析。切換 Cox 可勾選 Mutation、Age 等共變數。');
-  }catch(e){msg(e.message,true);}
-});
 $('demo').addEventListener('click',async()=>{
   if(state.busy)return;
   try{const r=await fetch('sample.csv');if(!r.ok)throw Error('無法載入範例檔');await loadFiles([new File([await r.blob()],'sample.csv',{type:'text/csv'})]);}
