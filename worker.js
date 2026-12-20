@@ -12,13 +12,17 @@ async function init(){
   const wheels=['et_xmlfile-2.0.0-py3-none-any.whl','openpyxl-3.1.5-py2.py3-none-any.whl','seaborn-0.13.2-py3-none-any.whl'].map(name=>new URL('vendor/'+name,self.location.href).href);
   p.globals.set('wheel_urls_json',JSON.stringify(wheels));
   await p.runPythonAsync("import json, micropip\nawait micropip.install(json.loads(wheel_urls_json), deps=False)");
-  const res=await fetch('engine.py'); if(!res.ok)throw Error('無法載入統計引擎程式。');
+  const res=await fetch('engine.py?v=20261220a'); if(!res.ok)throw Error('無法載入統計引擎程式。');
   await p.runPythonAsync(await res.text()); runtime=p;
   postMessage({type:'status',text:'統計引擎就緒',ready:true}); return p;
 }
 self.onmessage=async ({data:m})=>{
   try{
     const p=await init();
+    if(m.request.method==='cox'||m.request.type==='forest'){
+      postMessage({type:'status',text:'載入 Cox 迴歸套件…'});
+      await p.loadPackage('statsmodels');
+    }
     if(m.bytes){p.FS.writeFile('/inputdata',new Uint8Array(m.bytes));}
     if(m.fontBytes){p.FS.writeFile('/customfont',new Uint8Array(m.fontBytes));}
     p.globals.set('request_json',JSON.stringify(m.request));

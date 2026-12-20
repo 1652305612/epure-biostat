@@ -392,6 +392,105 @@ def compute_roc(scores, y_bin):
     best_i = int(np.argmax(youden))
     return fpr, tpr, thresholds, auc, se, float(thresholds[best_i]), float(tpr[best_i]), float(1 - fpr[best_i]), float(youden[best_i])
 
+def fit_cox(r):
+    from statsmodels.duration.hazard_regression import PHReg
+    from statsmodels.tools.sm_exceptions import ConvergenceWarning
+    x, y, event = r['x'], r['y'], r['eventVal']
+    terms = r.get('terms', [])
+    if not terms: raise ValueError('請至少選擇一個共變數。')
+    a, removed = data_for([x, y] + [t['name'] for t in terms], r.get('missing','drop'))
+    times = numeric(a[x])
+    status = (a[y].astype(str) == event).to_numpy(dtype=int)
+    if np.any(times < 0) or not status.sum(): raise ValueError('請檢查時間是否非負，並確認有觀察到指定事件。')
+    labels, columns = [], []
+    for t in terms:
+        key = t['name']
+        if t['ref'] is None:
+            columns.append(numeric(a[key]))
+            labels.append(key)
+        else:
+            values = a[key].astype(str)
+            levels = list(values.unique())
+            if len(levels)<2 or t['ref'] not in levels:
+                raise ValueError(f'{key} 缺少參照組或可比較的組別。')
+            for level in levels:
+                if level != t['ref']:
+                    columns.append((values == level).to_numpy(dtype=float))
+                    labels.append(f"{key}: {level} vs {t['ref']}")
+    z = np.column_stack(columns)
+    sd = z.std(axis=0)
+    if np.any(sd==0) or status.sum() <= len(labels):
+        raise ValueError('共變數為常數或事件數不足，請減少變數或增加資料。')
+    z = (z-z.mean(axis=0))/sd
+    if np.linalg.matrix_rank(z)<len(labels): raise ValueError('共變數存在完全共線性，請移除重複資訊。')
+    try:
+        with warnings.catch_warnings(), np.errstate(over='raise', invalid='raise', divide='raise'):
+            warnings.simplefilter('error', ConvergenceWarning)
+            model = PHReg(times, z, status=status, ties='efron')
+            fit = model.fit(disp=False, maxiter=100)
+            beta, se = fit.params/sd, fit.bse/sd
+            limits = np.exp(fit.conf_int(alpha=.05)/sd[:,None])
+            hr = np.exp(beta)
+            if not np.isfinite(np.r_[hr, limits.ravel(), se, fit.pvalues]).all() or (limits<=0).any() or (se<=0).any() or np.max(abs(model.score(fit.params)))>1e-4:
+                raise FloatingPointError()
+    except (FloatingPointError, np.linalg.LinAlgError, ConvergenceWarning, OverflowError):
+        raise ValueError('Cox 模型未穩定收斂，請檢查完全分離、共線性或事件數。')
+    rows = [[label, beta[i], se[i], hr[i], *limits[i], fit.pvalues[i]] for i,label in enumerate(labels)]
+    notes = [f'{x} 為時間，{y} = {event} 為事件，其餘為右設限。採 Efron 法處理同時事件，報告雙尾 Wald 檢定及 95% CI。', '連續變數以每增加 1 單位解讀。請另行檢查比例風險假設。']
+    if status.sum()<10*len(labels): notes.append('相對於估計參數，事件數偏少，估計可能不穩定。')
+    return a, removed, int(status.sum()), rows, notes
+
+
+def draw_forest(ax, fig, rows, r, size, color):
+    count = len(rows)
+    labels = r.get('forestLabels', [])
+    names = [wrap_label((labels[i] if i<len(labels) else '') or row[0], 26) for i,row in enumerate(rows)]
+    height = max(fig.get_figheight(), 1.7 + sum(1+n.count('\n') for n in names)*size*.034)
+    if height > 22: raise ValueError('森林圖過高，請縮小字級或減少變數。')
+    fig.set_size_inches(max(5,fig.get_figwidth()), height)
+    ax.axvline(1, linestyle='--', linewidth=1, color='#777777')
+    ax.set_xscale('log')
+    for i, (_, _, _, hr, lo, hi, p) in enumerate(rows):
+        ax.errorbar(hr,i,xerr=[[hr-lo],[hi-hr]],fmt='s',color=color,
+                    ms=r['markerSize'],lw=r['lineWidth'],capsize=3)
+        if r['showStats']:
+            ax.text(1.04,i,f'{hr:.3g} ({lo:.3g}–{hi:.3g})' + ('   '+fmt_p(p) if r['showP'] else ''),
+                    transform=ax.get_yaxis_transform(),va='center',fontsize=r['statSize'])
+    left = min(1, min(row[4] for row in rows))
+    right = max(1, max(row[5] for row in rows))
+    margin = max(.03, math.log(right/left)*.09)
+    ax.set_xlim(left*math.exp(-margin), right*math.exp(margin))
+    ticks = np.unique(np.r_[np.geomspace(left,right,5),1.])
+    ticks = [v for v in ticks if v==1 or abs(math.log(v))>margin*1.4]
+    ax.set_xticks(ticks, [f'{v:.3g}' for v in ticks])
+    ax.xaxis.set_minor_locator(ticker.NullLocator())
+    ax.set_yticks(range(count), names)
+    ax.set_ylim(count-.4,-.6)
+    ax.set_xlabel(r.get('xlabel') or 'Hazard ratio (95% CI)')
+    ax.set_ylabel(r.get('ylabel') or '')
+    ax.set_title(r.get('title') or 'Cox proportional hazards')
+    sns.despine(ax=ax, left=True)
+
+
+def draw_risk(ax, groups, r):
+    lo, hi = ax.get_xlim()
+    ticks = [t for t in ax.get_xticks() if lo<=t<=hi and t>=0]
+    if not ticks: raise ValueError('目前範圍沒有風險表刻度，請調整 X 軸。')
+    spacing = max(r['riskSize'],r['groupSize'])*1.65
+    offset = (r['tickSize']+r['axisSize'])*1.6+20
+    def label(x, y, title, pt, align='center', color='#222222'):
+        ax.annotate(title, xy=(x,0), xycoords=ax.get_xaxis_transform(),
+                    xytext=(0,-y), textcoords='offset points', ha=align, va='top',
+                    fontsize=pt, color=color, annotation_clip=False)
+    label(lo,offset,r['riskTitle'] or 'Number at risk',r['riskTitleSize'],'left')
+    for i,(name,times,_) in enumerate(groups):
+        line = offset+r['riskTitleSize']*1.6+i*spacing
+        label(lo,line,str(name)+'    ',r['groupSize'],'right',r['colors'][i%len(r['colors'])])
+        for t in ticks:
+            label(t,line,str(int(np.count_nonzero(times>=t-1e-12*max(1,abs(t))))),r['riskSize'])
+
+
+
 def analyze(r):
     method = r['method']
     x = r['x']
@@ -651,6 +750,12 @@ def analyze(r):
         summary = f"Logistic regression ({y}={ev} ~ {x}): OR = {or_val:.3f} ({100*(1-alpha):g}% CI [{or_lo:.3f}, {or_hi:.3f}]), {fmt_p(p_val)}"
         return result('二元羅吉斯迴歸（Logistic Regression）', n, removed, [('Odds Ratio', or_val), ('OR 下限', or_lo), ('OR 上限', or_hi), ('p', p_val)], tbl, [f'以「{y} = {ev}」為陽性事件（共 {int(np.sum(y_bin))} 筆）；OR 代表 {x} 每增加 1 單位的勝算比。'], p_val, alpha, summary=summary)
 
+    if method == 'cox':
+        a, removed, events, rows, notes = fit_cox(r)
+        return result('Cox 比例風險迴歸',len(a),removed,[('事件數',events),('設限數',len(a)-events),('模型參數',len(rows))],
+                      [table('風險比與信賴區間',['變數 / 比較','β','SE','HR','95% CI 下限','95% CI 上限','p'],rows)],notes,
+                      summary=f'Cox PH (Efron), n = {len(a)}, events = {events}. '+notes[0])
+
     if method == 'km':
         group_col = r.get('groupCol') or ''
         cols = [x, y, group_col] if group_col and group_col not in (x, y) else [x, y]
@@ -660,7 +765,7 @@ def analyze(r):
         ys = a[y].astype(str)
         ev = r.get('eventVal')
         cats = list(dict.fromkeys(ys.tolist()))
-        if not ev or ev not in cats: ev = cats[0]
+        if ev not in cats: raise ValueError('選定的事件值未出現在有效資料中。')
         events = (ys == ev).astype(int).to_numpy()
         if group_col and group_col in a.columns:
             a[group_col] = a[group_col].astype(str)
@@ -763,7 +868,11 @@ def plot(r):
         })
         fig, ax = plt.subplots(figsize=(width, height))
         try:
-            if typ == 'km':
+            if typ == 'forest':
+                a, removed, events, rows, extra = fit_cox(r)
+                notes.extend(extra[2:])
+                draw_forest(ax,fig,rows,r,size,color)
+            elif typ == 'km':
                 group_col = r.get('groupCol') or ''
                 cols = [x, y, group_col] if group_col and group_col not in (x, y) else [x, y]
                 a, removed = data_for(cols, miss)
@@ -772,8 +881,8 @@ def plot(r):
                 ys = a[y].astype(str)
                 cats = list(dict.fromkeys(ys.tolist()))
                 ev = r.get('eventVal')
-                if not ev or ev not in cats: ev = cats[0]
-                palette = [color, '#3b5b7a', '#a85a4c', '#4c7c68', '#7a638e', '#b5843f']
+                if ev not in cats: raise ValueError('選定的事件值未出現在有效資料中。')
+                palette = r['colors']
                 if group_col and group_col in a.columns:
                     a[group_col] = a[group_col].astype(str)
                     grp_list = []
@@ -781,21 +890,23 @@ def plot(r):
                         t_g = numeric(sub[x])
                         e_g = (sub[y].astype(str) == ev).astype(int).to_numpy()
                         xs, s_y, ct, cs, _ = km_curve(t_g, e_g)
-                        c_i = palette[idx % len(palette)]
-                        ax.step(xs, s_y, where='post', color=c_i, lw=2, label=f'{g} (n={len(t_g)})')
+                        c_i = r['colorMap'].get(str(g),palette[idx % len(palette)])
+                        ax.step(xs, s_y, where='post', color=c_i, lw=r['lineWidth'], label=f'{g} (n={len(t_g)})')
                         if ct: ax.scatter(ct, cs, marker='+', color=c_i, s=36, linewidths=1.2, zorder=3)
                         grp_list.append((g, t_g, e_g))
                     if len(grp_list) >= 2:
                         try:
                             _, _, p_lr, _, _ = logrank_test(grp_list)
-                            ax.text(0.03, 0.08, f'Log-rank {fmt_p(p_lr)}', transform=ax.transAxes, fontsize=size - 1)
-                        except Exception:
-                            pass
+                            if r['showP']:
+                                ax.text(r['pX']/100, r['pY']/100, f'Log-rank {fmt_p(p_lr)}', transform=ax.transAxes, fontsize=r['statSize'], ha='right' if r['pX']>50 else 'left', va='top' if r['pY']>50 else 'bottom')
+                        except ValueError as exc:
+                            notes.append(str(exc))
                     ax.legend(frameon=False, fontsize=size - 1)
                 else:
                     e_all = (ys == ev).astype(int).to_numpy()
+                    grp_list = [('All',times,e_all)]
                     xs, s_y, ct, cs, _ = km_curve(times, e_all)
-                    ax.step(xs, s_y, where='post', color=color, lw=2, label=f'All (n={len(times)})')
+                    ax.step(xs, s_y, where='post', color=color, lw=r['lineWidth'], label=f'All (n={len(times)})')
                     if ct: ax.scatter(ct, cs, marker='+', color=color, s=36, linewidths=1.2, zorder=3)
                     ax.legend(frameon=False, fontsize=size - 1)
                 ax.set_ylim(-0.02, 1.05)
@@ -847,21 +958,21 @@ def plot(r):
                         cat_order = list(dict.fromkeys(a[x].tolist()))
 
                 if typ == 'box':
-                    sns.boxplot(data=a, x=x, y=y, order=cat_order, color=color, ax=ax, width=.5, showfliers=not show_points)
+                    sns.boxplot(data=a, x=x, y=y, order=cat_order, hue=x, hue_order=cat_order, palette=[r['colorMap'].get(str(v),color) for v in cat_order], legend=False, dodge=False, ax=ax, width=.5, showfliers=not show_points)
                     if show_points:
-                        sns.stripplot(data=a, x=x, y=y, order=cat_order, color='#1c2028', alpha=0.55, size=3.5, jitter=0.2, ax=ax)
+                        sns.stripplot(data=a, x=x, y=y, order=cat_order, color='#1c2028', alpha=r['opacity']/100, size=r['pointSize'], jitter=0.2, ax=ax)
                 elif typ == 'violin':
-                    sns.violinplot(data=a, x=x, y=y, order=cat_order, color=color, ax=ax, cut=0, inner='box')
+                    sns.violinplot(data=a, x=x, y=y, order=cat_order, hue=x, hue_order=cat_order, palette=[r['colorMap'].get(str(v),color) for v in cat_order], legend=False, dodge=False, ax=ax, cut=0, inner='box')
                     if show_points:
-                        sns.stripplot(data=a, x=x, y=y, order=cat_order, color='#1c2028', alpha=0.5, size=3.2, jitter=0.18, ax=ax)
+                        sns.stripplot(data=a, x=x, y=y, order=cat_order, color='#1c2028', alpha=r['opacity']/100, size=r['pointSize'], jitter=0.18, ax=ax)
                 elif typ == 'scatter':
-                    sns.scatterplot(data=a, x=x, y=y, color=color, ax=ax, s=45, edgecolor='white', linewidth=.4)
+                    sns.scatterplot(data=a, x=x, y=y, color=color, ax=ax, s=r['pointSize']**2, alpha=r['opacity']/100, edgecolor='white', linewidth=.4)
                     if show_points:
                         sns.regplot(data=a, x=x, y=y, scatter=False, color='#1c2028', line_kws={'lw': 1.4, 'ls': '--'}, ax=ax)
                 elif typ == 'hist':
                     sns.histplot(data=a, x=x, color=color, ax=ax, bins='auto', edgecolor='white')
                 elif typ == 'bar':
-                    sns.countplot(data=a, x=x, order=cat_order, color=color, ax=ax)
+                    sns.countplot(data=a, x=x, order=cat_order, hue=x, hue_order=cat_order, palette=[r['colorMap'].get(str(v),color) for v in cat_order], legend=False, dodge=False, ax=ax)
                 else:
                     raise ValueError('不支援的圖表類型。')
 
@@ -894,9 +1005,41 @@ def plot(r):
                     for lbl in ax.get_xticklabels():
                         lbl.set_horizontalalignment('right')
 
+            ax.title.set_fontsize(r['titleSize'])
+            ax.xaxis.label.set_size(r['axisSize'])
+            ax.yaxis.label.set_size(r['axisSize'])
+            ax.tick_params(labelsize=r['tickSize'])
+            if ax.get_legend():
+                if not r['legend']: ax.get_legend().remove()
+                else:
+                    for item in ax.get_legend().get_texts(): item.set_fontsize(r['legendSize'])
+            if typ=='km':
+                lo = r.get('xmin') if r.get('xmin') is not None else 0
+                hi = r.get('xmax') if r.get('xmax') is not None else max(1,float(max(times)))
+                if lo<0 or hi<=lo: raise ValueError('請檢查時間軸範圍。')
+                ax.set_xlim(lo,hi)
+                if r.get('xstep') is not None:
+                    if r['xstep']<=0 or (hi-lo)/r['xstep']>30: raise ValueError('請設定正間距，最多 30 個區間。')
+                    ax.xaxis.set_major_locator(ticker.MultipleLocator(r['xstep']))
+                else: ax.xaxis.set_major_locator(ticker.MaxNLocator(nbins=5))
+                ax.set_ylim(r.get('ymin'),r.get('ymax'))
+                if ax.get_ylim()[0]>=ax.get_ylim()[1]: raise ValueError('請檢查 Y 軸上下限。')
+                if r.get('ystep') is not None:
+                    if r['ystep']<=0 or np.ptp(ax.get_ylim())/r['ystep']>50: raise ValueError('請檢查 Y 軸間距。')
+                    ax.yaxis.set_major_locator(ticker.MultipleLocator(r['ystep']))
             with warnings.catch_warnings(record=True) as ws:
                 warnings.simplefilter('always')
-                fig.tight_layout()
+                if typ == 'forest':
+                    fig.subplots_adjust(left=.1,right=.87,top=.85,bottom=.2)
+                else: fig.tight_layout()
+                if typ=='km' and r['risk']:
+                    if len(grp_list)>1:
+                        r['colors']=[r['colorMap'].get(str(g),color) for g,_,_ in grp_list]
+                    draw_risk(ax,grp_list,r)
+                fig.canvas.draw()
+                bounds=fig.get_tightbbox(fig.canvas.get_renderer())
+                if bounds.width*bounds.height*dpi**2>34000000:
+                    raise ValueError('輸出圖片過大，請縮小尺寸或降低 DPI。')
                 png = io.BytesIO()
                 svg = io.BytesIO()
                 pdf = io.BytesIO()

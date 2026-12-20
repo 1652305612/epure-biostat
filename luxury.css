@@ -53,3 +53,20 @@ button.chip:hover,button.chip.active{border-color:#bda987;background:#2c2a24;col
 .pager-size{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#bab8b0;font-weight:400}
 .pager-size select{width:auto;min-height:32px;margin-top:0;padding:4px 8px;font-size:12px;background:#1b1d22;border:1px solid #5c5b59;color:#eee9df}
 .export-buttons{display:flex;gap:8px;flex-wrap:wrap}
+
+/* Statistical controls */
+#design [hidden], #cox-panel[hidden], #axes[hidden] { display:none!important }
+#design, #cox-panel { margin:22px 0; padding:18px 20px; background:#181b20; border:1px solid #434449; min-width:0 }
+#design summary { font-weight:600; letter-spacing:.04em; cursor:pointer }
+#design .form-grid, #design details, #riskTitle, #terms { margin-top:14px }
+#design .flag, #terms label { display:flex; align-items:center; gap:10px; margin:12px 0; cursor:pointer }
+#terms .term { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; align-items:center; border-top:1px solid #393b41; padding:8px 0 }
+#terms label, #design label { overflow-wrap:anywhere; min-width:0 }
+#terms select { width:100%; min-width:0 }
+#terms input[type=checkbox], #design input[type=checkbox] { width:17px; height:17px; margin:0; accent-color:#796443; flex:none }
+#group-colors { display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); gap:14px; margin:12px 0 }
+#group-colors label { display:flex; align-items:center; justify-content:space-between; gap:8px; border-bottom:1px solid #393b41; padding:6px 0 }
+#group-colors input[type=color] { padding:0; width:42px; height:30px; flex:none; cursor:pointer; border:0 }
+#design input, #design select, #terms select { background-color:#101215; color:#eee9df }
+#design .muted, #cox-panel .muted { color:#c8c4bb; line-height:1.7 }
+@media(max-width:620px){#terms .term{grid-template-columns:1fr;gap:0}#design,#cox-panel{padding:14px}#design .form-grid{grid-template-columns:1fr}}

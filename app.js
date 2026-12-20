@@ -8,6 +8,7 @@ const state={
 };
 const controls=['analysis-controls','plot-controls'];
 const names={
+  cox:'Cox 比例風險模型 · 右設限資料，Efron 同時事件校正，固定顯示 95% 信賴區間。',
   descriptive:'描述單一數值欄位的分布，SD 採樣本標準差。',
   normality:'以 Shapiro-Wilk 檢定評估數值是否近似常態，協助決定參數或無母數方法。',
   welch:'兩個獨立組別的平均值比較（雙尾），不要求等變異；可從多組資料選兩組。',
@@ -29,7 +30,7 @@ const twoGroupMethods=['welch','mannwhitney'];
 const multiGroupMethods=['anova','welch_anova','kruskal'];
 const groupMethods=[...twoGroupMethods,...multiGroupMethods];
 const pairedNumMethods=['pearson','spearman','paired_t','wilcoxon','linreg'];
-const eventMethods=['logreg','km','roc'];
+const eventMethods=['logreg','km','roc','cox'];
 
 function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
 function msg(text='',bad=false){const e=$('global-message');e.textContent=text;e.hidden=!text;e.classList.toggle('bad',bad);}
@@ -37,7 +38,7 @@ function runtime(text,kind){$('runtime-status').textContent=text;$('runtime-dot'
 function busy(v){
   state.busy=v;
   for(const c of controls)$(c).disabled=v||!state.data;
-  for(const c of ['file-input','demo','reset-data','sheet','run-merge'])$(c).disabled=v;
+  for(const c of ['file-input','demo','survival-demo','reset-data','sheet','run-merge'])$(c).disabled=v;
   for(const c of ['download-png','download-svg','download-pdf','download-tiff'])$(c).disabled=v||!state.plot;
   $('download-xlsx').disabled=v||!state.lastResult;
   $('download-html').disabled=v||(!state.lastResult&&!state.plot);
@@ -45,7 +46,7 @@ function busy(v){
 }
 
 function ask(request,bytes,fontBytes){return new Promise((resolve,reject)=>{
-  if(!state.worker){state.worker=new Worker('worker.js');}
+  if(!state.worker){state.worker=new Worker('worker.js?v=20261220a');}
   const w=state.worker,id=++state.id;
   function cleanup(){w.removeEventListener('message',receive);w.removeEventListener('error',fail);}
   function fail(e){cleanup();w.terminate();state.worker=null;state.ready=false;runtime('統計引擎啟動失敗','error');reject(Error(e.message||'無法啟動運算。'));}
@@ -135,7 +136,7 @@ function analysisFields(){
   $('method-note').textContent=names[m];
   $('x-label').firstChild.textContent=
     isChi?'第一個類別欄位':
-    m==='km'?'存活時間欄位（數值）':
+    ['km','cox'].includes(m)?'存活時間欄位（數值）':
     m==='linreg'?'自變項 X（數值）':
     m==='logreg'?'預測變項 X（數值）':
     m==='roc'?'連續指標／分數（數值）':
@@ -144,7 +145,7 @@ function analysisFields(){
   $('y-label').firstChild.textContent=
     group?'分組欄位':
     isChi?'第二個類別欄位':
-    m==='km'?'事件狀態欄位（二元／類別）':
+    ['km','cox'].includes(m)?'事件狀態欄位（二元／類別）':
     (m==='logreg'||m==='roc')?'二元結局欄位':
     m==='linreg'?'應變項 Y（數值）':'第二個數值欄位';
 
@@ -157,11 +158,11 @@ function analysisFields(){
   let yPreferNonNum=false;
   if(group||isChi){yItems=columns(categorical,true);yPreferNonNum=true;}
   else if(m==='logreg'||m==='roc'){yItems=columns(binaryCat,true);yPreferNonNum=true;}
-  else if(m==='km'){yItems=columns(c=>c.valid>0&&c.unique>=2&&c.unique<=10,true);yPreferNonNum=true;}
+  else if(['km','cox'].includes(m)){yItems=columns(c=>c.valid>0&&c.unique>=2&&c.unique<=10,true);yPreferNonNum=true;}
   else{yItems=columns(numeric);}
   yItems=yItems.filter(c=>c.value!==$('x').value);
   const oldY=$('y').value;
-  const yPrefer=yPreferNonNum&&getCol(oldY)?.numeric&&yItems.some(i=>!getCol(i.value)?.numeric)?'':undefined;
+  const yPrefer=!['km','cox'].includes(m)&&yPreferNonNum&&getCol(oldY)?.numeric&&yItems.some(i=>!getCol(i.value)?.numeric)?'':undefined;
   optionList('y',yItems,yPrefer);
 
   const isTwo=twoGroupMethods.includes(m);
@@ -173,6 +174,7 @@ function analysisFields(){
   if(isEv)populateEventSelect($('y').value,'event-val');
 
   $('km-group-label').hidden=m!=='km';
+  renderTerms();
   if(m==='km'){
     const gItems=[{value:'',label:'（不分組：整體存活）'},...columns(c=>c.valid>0&&c.unique>=2&&c.unique<=20&&c.name!==$('x').value&&c.name!==$('y').value,true)];
     optionList('km-group',gItems);
@@ -226,6 +228,7 @@ function plotFields(x,y,evVal,kmGrp){
     const gItems=[{value:'',label:'（不分組：整體存活）'},...columns(c=>c.valid>0&&c.unique>=2&&c.unique<=20&&c.name!==$('plot-x').value&&c.name!==$('plot-y').value,true)];
     optionList('plot-km-group',gItems,kmGrp);
   }
+  renderStyles();
   updateGroupFilterUI();
 }
 
@@ -366,6 +369,8 @@ function renderData(d){
 }
 
 function clearResult(){
+  if($('plot-type').value==='forest'){$('plot-type').value='km';plotFields();}
+  state.cox=null; $('plot-type').querySelector('[value=forest]').disabled=true; $('forest-labels').replaceChildren();if(state.plot)markPlotStale();
   state.groupFilter=null;state.lastResult=null;updateGroupFilterUI();
   $('results').replaceChildren(empty('等待分析','載入資料並執行檢定，結果將顯示於此。'));
   busy(state.busy);
@@ -382,7 +387,7 @@ function clearPlot(){
   $('plot-meta').textContent='完成分析或生成圖表後即可匯出。';
   busy(state.busy);
 }
-function markPlotStale(){if(!state.plot)return;$('plot-panel').classList.add('stale');$('plot-stale').hidden=false;}
+function markPlotStale(){if(!state.plot)return;state.plot=null;busy(state.busy);$('plot-panel').classList.add('stale');$('plot-stale').hidden=false;}
 
 async function loadFiles(files){
   if(state.busy||!files||!files.length)return;
@@ -402,6 +407,20 @@ async function loadFiles(files){
 }
 
 $('file-input').addEventListener('change',e=>{if(e.target.files.length)loadFiles(e.target.files);e.target.value='';});
+$('survival-demo').addEventListener('click',async()=>{
+  if(state.busy)return;
+  try{
+    const response=await fetch('survival.csv');
+    if(!response.ok)throw Error('範例載入失敗');
+    await loadFiles([new File([await response.blob()],'survival.csv',{type:'text/csv'})]);
+    if(!getCol('Status')||!getCol('Time'))return;
+    $('method').value='km';analysisFields();
+    $('x').value='Time';analysisFields();$('y').value='Status';
+    $('y').dispatchEvent(new Event('change'));$('event-val').value='1';$('km-group').value='Mutation';
+    $('plot-type').value='km';plotFields('Time','Status','1','Mutation');
+    msg('已選好模擬資料的時間、事件與突變組別，可直接分析。切換 Cox 可勾選 Mutation、Age 等共變數。');
+  }catch(e){msg(e.message,true);}
+});
 $('demo').addEventListener('click',async()=>{
   if(state.busy)return;
   try{const r=await fetch('sample.csv');if(!r.ok)throw Error('無法載入範例檔');await loadFiles([new File([await r.blob()],'sample.csv',{type:'text/csv'})]);}
@@ -471,7 +490,7 @@ $('sheet').addEventListener('change',async()=>{
 
 $('method').addEventListener('change',()=>{analysisFields();clearResult();});
 $('x').addEventListener('change',()=>{analysisFields();clearResult();});
-$('y').addEventListener('change',()=>{groupOptions();renderMultiGroups();if(eventMethods.includes($('method').value))populateEventSelect($('y').value,'event-val');clearResult();});
+$('y').addEventListener('change',()=>{groupOptions();renderMultiGroups();if(eventMethods.includes($('method').value))populateEventSelect($('y').value,'event-val');if($('method').value==='km')refreshGroups('');renderTerms();clearResult();});
 for(const id of ['group-a','group-b','event-val','km-group','missing','alpha'])$(id).addEventListener('change',clearResult);
 
 async function copyText(text,btn,doneLabel){
@@ -488,6 +507,15 @@ function showResult(r){
   const actions=el('div',undefined,'result-actions');
   if(r.summary){const b1=el('button','複製摘要','copy-btn');b1.type='button';b1.addEventListener('click',()=>copyText(r.summary,b1,'已複製摘要'));actions.append(b1);}
   if(r.tables.length){const b2=el('button','複製表格','copy-btn');b2.type='button';b2.addEventListener('click',()=>copyText(tablesToTsv(r.tables),b2,'已複製表格'));actions.append(b2);}
+  const edit=el('button','調整並繪圖 →','copy-btn');
+  edit.type='button';edit.onclick=()=>{$('figure').scrollIntoView();$('plot-type').focus({preventScroll:true});};
+  actions.append(edit);
+  if(['cox','km',...groupMethods].includes($('method').value)){
+    const quick=el('button','直接生成圖表','copy-btn');
+    quick.type='button';
+    quick.onclick=()=>{if(!state.busy){$('run-plot').click();$('plot-panel').scrollIntoView({block:'center'});}};
+    actions.append(quick);
+  }
   head.append(actions);
   c.append(head,el('p',`有效樣本 n = ${r.n} · 排除缺失 ${r.removed} 列${r.excluded?` · 排除未選組別 ${r.excluded} 列`:''}${r.p!==null?` · α = ${r.alpha}`:''}`,'summary-line'));
   const grid=el('div',undefined,'metrics');
@@ -515,6 +543,10 @@ $('run-analysis').addEventListener('click',async()=>{
     groupA:$('group-a').value,groupB:$('group-b').value,
     eventVal:$('event-val').value,groupCol:$('km-group').value
   };
+  if(method==='cox'){
+    req.terms=selectedTerms();
+    if(!req.terms.length){msg('請勾選至少一個共變數。',true);return;}
+  }
   let chosenGroups=null;
   if(multiGroupMethods.includes(method)){
     chosenGroups=selectedMultiGroups();
@@ -530,7 +562,8 @@ $('run-analysis').addEventListener('click',async()=>{
     }else if(multiGroupMethods.includes(method)&&chosenGroups){
       if(chosenGroups.length<(getCol(y)?.categories||[]).length){state.groupFilter={x:y,y:x,groups:chosenGroups};$('welch-filter').checked=true;}
     }
-    if(groupMethods.includes(method)){$('plot-type').value='box';plotFields(y,x);}
+    if(method==='cox')prepareForest(req,r);
+    else if(groupMethods.includes(method)){$('plot-type').value='box';plotFields(y,x);}
     else if(method==='km'){$('plot-type').value='km';plotFields(x,y,$('event-val').value,$('km-group').value);}
     else if(method==='roc'){$('plot-type').value='roc';plotFields(x,y,$('event-val').value);}
     else if(pairedNumMethods.includes(method)){$('plot-type').value='scatter';plotFields(x,y);}
@@ -546,7 +579,7 @@ $('plot-type').addEventListener('change',()=>{plotFields();markPlotStale();});
 $('plot-x').addEventListener('change',()=>{plotFields();markPlotStale();});
 $('plot-y').addEventListener('change',()=>{
   if(['km','roc'].includes($('plot-type').value))populateEventSelect($('plot-y').value,'plot-event');
-  updateGroupFilterUI();markPlotStale();
+  if($('plot-type').value==='km')refreshGroups('plot-');renderStyles();updateGroupFilterUI();markPlotStale();
 });
 $('font').addEventListener('change',()=>{$('font-file-label').hidden=$('font').value!=='custom';markPlotStale();});
 for(const id of ['plot-event','plot-km-group','plot-order','show-points','welch-filter','plot-title','xlabel','ylabel','plot-color','font-file','font-size','plot-width','plot-height','dpi','xmin','xmax','xstep','ymin','ymax','ystep'])$(id).addEventListener('change',markPlotStale);
@@ -557,18 +590,23 @@ function blob64(str,mime){const raw=atob(str);const b=Uint8Array.from(raw,c=>c.c
 $('run-plot').addEventListener('click',async()=>{
   if(state.busy||!state.data)return;
   const type=$('plot-type').value,x=$('plot-x').value,y=$('plot-y').value,font=$('font').value,ff=$('font-file').files[0];
+  if(type==='forest'&&!state.cox){msg('請先執行 Cox 比例風險迴歸。',true);return;}
   if(!x||(['box','violin','scatter','km','roc'].includes(type)&&!y)){msg('請選擇符合圖表類型的欄位。',true);return;}
   if(font==='custom'&&(!ff||ff.size>30*1024*1024)){msg('請上傳 30 MB 以內的 TTF 或 OTF 字型。',true);return;}
   busy(true);msg('正在繪製科學圖表…');
   try{
     const opts={
-      op:'plot',type,x,y,font,color:$('plot-color').value,
+      ...styles(),op:'plot',type,x,y,font,color:$('plot-color').value,
       title:$('plot-title').value,xlabel:$('xlabel').value,ylabel:$('ylabel').value,
       fontSize:num('font-size'),width:num('plot-width'),height:num('plot-height'),
       dpi:num('dpi'),missing:$('missing').value,
       order:$('plot-order').value,showPoints:$('show-points').checked,
       eventVal:$('plot-event').value,groupCol:$('plot-km-group').value
     };
+    if(type==='forest'){
+      if(!state.cox)throw Error('請先執行 Cox 比例風險迴歸。');
+      Object.assign(opts,state.cox,{op:'plot',type});
+    }
     if(!$('welch-filter-label').hidden&&$('welch-filter').checked)opts.groups=state.groupFilter.groups;
     for(const f of ['xmin','xmax','xstep','ymin','ymax','ystep'])opts[f]=num(f);
     const r=await ask(opts,undefined,font==='custom'?await ff.arrayBuffer():undefined);
@@ -634,5 +672,99 @@ $('download-html').addEventListener('click',()=>{
   const doc=`<!doctype html><html lang="zh-Hant"><head><meta charset="UTF-8"><title>Épure Biostat 分析報告</title><style>body{font-family:Georgia,"Noto Serif TC","Microsoft JhengHei",sans-serif;max-width:920px;margin:40px auto;padding:0 24px;color:#1b2026;line-height:1.7}h1{border-bottom:2px solid #897451;padding-bottom:8px}h2{margin-top:32px;color:#2b3642}table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px}th,td{padding:8px 10px;border-bottom:1px solid #d8d3c8;text-align:left}thead th{border-top:2px solid #222;border-bottom:1.5px solid #222;background:#f7f5f0}tbody tr:last-child td{border-bottom:2px solid #222}.metrics{display:flex;flex-wrap:wrap;gap:12px;margin:16px 0}.metric{border:1px solid #d8d3c8;background:#f7f5f0;padding:10px 14px;min-width:120px}.metric span{display:block;font-size:12px;color:#666}.metric strong{font-size:20px}img{max-width:100%;height:auto;border:1px solid #ddd;margin-top:12px}.summary{background:#f7f5f0;border-left:3px solid #897451;padding:10px 14px;font-family:monospace}</style></head><body><h1>Épure Biostat 分析報告</h1><p>資料檔案：<strong>${escHtml(state.data?.name||'')}</strong> · 生成時間：${new Date().toLocaleString()}</p>${r?`<h2>${escHtml(r.title)}</h2><p>有效樣本 n = ${r.n} · 排除缺失 ${r.removed} 列</p>${r.summary?`<p class="summary">${escHtml(r.summary)}</p>`:''}${metricsHtml}${tblHtml}`:''}${imgHtml}</body></html>`;
   triggerDownload(new Blob([doc],{type:'text/html;charset=utf-8'}),`epure-report-${slug(state.data?.name||'biostat')}.html`);
 });
+
+const palettes={
+  epure:['#897451','#3b5b7a','#a85a4c','#4c7c68','#7a638e','#b5843f'],
+  science:['#0065a3','#e64b35','#008878','#644693','#f19c31','#49352c'],
+  nature:['#3c5488','#00a087','#e64b35','#4dbbd5','#8491b4','#f39b7f'],
+  accessible:['#0072b2','#d55e00','#009e73','#cc79a7','#e69f00','#56b4e9']
+};
+function refreshGroups(prefix){
+  const x=$(prefix+'x').value,y=$(prefix+'y').value;
+  optionList(prefix+'km-group',[{value:'',label:'（不分組：整體存活）'},...columns(c=>c.valid>0&&c.unique>=2&&c.unique<=20&&![x,y].includes(c.name),true)]);
+}
+function renderTerms(){
+  const panel=$('cox-panel');
+  panel.hidden=$('method').value!=='cox';
+  if(panel.hidden)return;
+  const old=panel.boundData===state.data?selectedTerms():[];panel.boundData=state.data;
+  $('terms').replaceChildren();
+  for(const c of state.data?.columns||[]){
+    if([$('x').value,$('y').value].includes(c.name)||c.unique<2||(!c.numeric&&c.unique>20))continue;
+    const row=el('div',undefined,'term'), label=el('label'), box=el('input'), choice=el('select');
+    box.type='checkbox';box.value=c.name;
+    const prev=old.find(t=>t.name===c.name);
+    box.checked=!!prev;
+    label.append(box,document.createTextNode(c.name));
+    choice.setAttribute('aria-label',c.name+' 編碼或參照組');
+    if(c.numeric)choice.add(new Option('連續 • 每增加 1 單位',''));
+    if(c.unique<=20)for(const v of c.categories||[])choice.add(new Option('參照組 • '+v,'='+v));
+    if(prev)choice.value=prev.ref===null?'':'='+prev.ref;
+    choice.disabled=!box.checked;
+    box.onchange=()=>choice.disabled=!box.checked;
+    row.append(label,choice);$('terms').append(row);
+  }
+  if(!$('terms').childElementCount)$('terms').textContent='沒有可用的共變數，請確認時間及事件欄位。';
+}
+function selectedTerms(){
+  return [...$('terms').querySelectorAll('input:checked')].map(b=>({name:b.value,ref:b.closest('.term').querySelector('select').value.slice(1)||null}));
+}
+function renderStyles(reset=false){
+  const t=$('plot-type').value,km=t==='km',forest=t==='forest';
+  $('km-style').hidden=!km;$('forest-style').hidden=!forest;
+  $('point-style').hidden=!['box','violin','scatter'].includes(t);
+  $('p-style').hidden=!km&&!forest;$('p-position').hidden=!km;
+  $('legend-config').hidden=!km&&t!=='roc';
+  $('plot-x-label').hidden=forest;
+  $('lineWidth').parentElement.hidden=!forest&&!km;
+  $('group-colors').hidden=forest;
+  $('palette').parentElement.hidden=forest;
+  $('plot-type').querySelector('[value=forest]').disabled=!state.cox;
+  $('axes').hidden=forest||t==='roc';
+  const col=km?$('plot-km-group').value:['box','violin','bar'].includes(t)?$('plot-x').value:'';
+  const cats=getCol(col)?.categories||[], panel=$('group-colors');
+  const key=JSON.stringify([col,cats]);
+  if(reset||panel.dataset.key!==key){
+    panel.replaceChildren();panel.dataset.key=key;
+    const palette=palettes[$('palette').value];
+    cats.forEach((v,i)=>{
+      const label=el('label',v),input=el('input');
+      input.type='color';input.value=i?palette[i%palette.length]:$('plot-color').value;
+      input.oninput=()=>{if(!i)$('plot-color').value=input.value;};
+      label.append(input);panel.append(label);
+    });
+  }
+}
+function styles(){
+  const size=num('font-size')||12, palette=palettes[$('palette').value];
+  const picks=[...$('group-colors').querySelectorAll('input')];
+  const opts={colors:Array.from({length:30},(_,i)=>picks[i]?.value||(i?palette[i%palette.length]:$('plot-color').value)),
+    colorMap:Object.fromEntries(picks.map(p=>[p.parentElement.textContent,p.value])),
+    riskTitle:$('riskTitle').value,forestLabels:[...$('forest-labels').querySelectorAll('input')].map(i=>i.value.trim())};
+  for(const k of ['risk','showP','legend','showStats'])opts[k]=$(k).checked;
+  for(const [k,v] of Object.entries({titleSize:size+2,axisSize:size,tickSize:size-1,legendSize:size-1,statSize:size-1,riskSize:size-2,riskTitleSize:size,groupSize:size-2,pointSize:4,opacity:65,markerSize:7,lineWidth:2,pX:3,pY:8})){
+    if($(k).closest('[hidden]')===null&&!$(k).checkValidity())throw Error('請確認「'+$(k).parentElement.firstChild.textContent+'」的數值範圍。');
+    opts[k]=$(k).checkValidity()?(num(k)??v):v;
+  }
+  return opts;
+}
+$('terms').addEventListener('change',clearResult);
+$('palette').onchange=()=>{$('plot-color').value=palettes[$('palette').value][0];renderStyles(true);};
+$('plot-color').oninput=()=>{const first=$('group-colors').querySelector('input');if(first)first.value=$('plot-color').value;};
+$('plot-km-group').addEventListener('change',()=>renderStyles());
+$('design').addEventListener('input',markPlotStale);
+$('design').addEventListener('change',markPlotStale);
+$('plot-controls').addEventListener('input',markPlotStale);
+function prepareForest(req,r){
+  state.cox=req;
+  $('plot-type').querySelector('[value=forest]').disabled=false; $('plot-type').value='forest';
+  plotFields(req.x,req.y);
+  $('forest-labels').replaceChildren();
+  for(const row of r.tables[0].rows){
+    const label=el('label',row[0]),input=el('input');
+    input.placeholder=row[0];input.maxLength=80;label.append(input);$('forest-labels').append(label);
+  }
+}
+
 
 analysisFields();plotFields();busy(false);
