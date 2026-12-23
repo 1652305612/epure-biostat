@@ -38,6 +38,9 @@ function runtime(text,kind){$('runtime-status').textContent=text;$('runtime-dot'
 function busy(v){
   state.busy=v;
   for(const c of controls)$(c).disabled=v||!state.data;
+  $('prep-controls').disabled=v||!state.data;
+  $('analysis-controls').disabled=v||(!state.data&&!EXT.methods[$('method').value]?.free);
+  $('open-power').disabled=v;
   for(const c of ['file-input','demo','reset-data','sheet','run-merge'])$(c).disabled=v;
   for(const c of ['download-png','download-svg','download-pdf','download-tiff'])$(c).disabled=v||!state.plot;
   $('download-xlsx').disabled=v||!state.lastResult;
@@ -46,7 +49,7 @@ function busy(v){
 }
 
 function ask(request,bytes,fontBytes){return new Promise((resolve,reject)=>{
-  if(!state.worker){state.worker=new Worker('worker.js?v=20261220a');}
+  if(!state.worker){state.worker=new Worker('worker.js?v=20261223a');}
   const w=state.worker,id=++state.id;
   function cleanup(){w.removeEventListener('message',receive);w.removeEventListener('error',fail);}
   function fail(e){cleanup();w.terminate();state.worker=null;state.ready=false;runtime('統計引擎啟動失敗','error');reject(Error(e.message||'無法啟動運算。'));}
@@ -85,7 +88,7 @@ const plotCat=c=>c.valid>0&&c.unique>=1&&c.unique<=30;
 
 function columns(filter=()=>true,preferNonNumeric=false){
   let list=(state.data?.columns||[]).filter(filter);
-  if(preferNonNumeric){list=[...list.filter(c=>!c.numeric),...list.filter(c=>c.numeric)];}
+  if(preferNonNumeric){list=[...list.filter(c=>c.derived),...list.filter(c=>!c.numeric&&!c.derived),...list.filter(c=>c.numeric)];}
   return list.map(c=>({value:c.name,label:c.name+(c.numeric?' · 數值':' · 類別')}));
 }
 function getCol(name){return state.data?.columns.find(c=>c.name===name);}
@@ -131,6 +134,7 @@ function selectedMultiGroups(){return [...$('multi-group-list').querySelectorAll
 
 function analysisFields(){
   const m=$('method').value;
+  if(EXT.syncAnalysis(m))return;
   const single=m==='descriptive'||m==='normality';
   const group=groupMethods.includes(m),isChi=m==='chi',isEv=eventMethods.includes(m);
   $('method-note').textContent=names[m];
@@ -142,6 +146,7 @@ function analysisFields(){
     m==='roc'?'連續指標／分數（數值）':
     pairedNumMethods.includes(m)?'第一個數值欄位':'數值欄位';
   $('y-label').hidden=single;
+
   $('y-label').firstChild.textContent=
     group?'分組欄位':
     isChi?'第二個類別欄位':
@@ -190,6 +195,7 @@ function updateGroupFilterUI(){
 
 function plotFields(x,y,evVal,kmGrp){
   const t=$('plot-type').value;
+  if(EXT.syncPlot(t))return;
   const cat=['box','violin','bar'].includes(t);
   const isKm=t==='km',isRoc=t==='roc';
   const hasY=['box','violin','scatter','km','roc'].includes(t);
@@ -276,7 +282,7 @@ function renderDatasetBar(){
       busy(true);
       try{
         const res=await ask({op:'remove_dataset',id:ds.id});
-        if(res.empty){state.data=null;state.datasets=[];$('file-info').hidden=true;renderDatasetBar();clearResult();clearPlot();analysisFields();plotFields();msg('已移除資料表。');}
+        if(res.empty){state.data=null;state.datasets=[];$('file-info').hidden=true;renderDatasetBar();clearResult();clearPlot();analysisFields();plotFields();EXT.dropData();msg('已移除資料表。');}
         else{renderData(res);msg(`已移除「${ds.name}」。`);}
       }catch(e){msg('移除失敗：'+e.message,true);}
       finally{busy(false);}
@@ -365,7 +371,7 @@ function renderData(d){
   renderDatasetBar();
   renderChips();
   renderPreviewTable(d.columns.map(c=>c.name),d.preview,d);
-  analysisFields();plotFields();clearResult();clearPlot();
+  analysisFields();plotFields();clearResult();clearPlot();EXT.renderPrep();
 }
 
 function clearResult(){
@@ -393,7 +399,7 @@ async function loadFiles(files){
   if(state.busy||!files||!files.length)return;
   const list=[...files];
   for(const f of list){
-    if(!/\.(csv|tsv|xlsx|xls)$/i.test(f.name)){msg(`不支援檔案「${f.name}」，請選擇 CSV、TSV 或 Excel。`,true);return;}
+    if(!/\.(csv|tsv|txt|json|xlsx|xls)$/i.test(f.name)){msg(`不支援檔案「${f.name}」，請選擇 CSV、TSV、TXT、JSON 或 Excel。`,true);return;}
     if(f.size>20*1024*1024){msg(`「${f.name}」超過 20 MB，請縮小資料範圍。`,true);return;}
   }
   busy(true);msg(`載入 ${list.length} 份資料中。首次啟動會下載科學運算套件，請保留此頁面。`);
@@ -401,6 +407,7 @@ async function loadFiles(files){
     let last=null;
     for(const f of list){last=await ask({op:'load',name:f.name},await f.arrayBuffer());}
     if(last)renderData(last);
+    EXT.dropData();
     msg(list.length>1?`已匯入 ${list.length} 份資料，可於上方分頁切換或展開「多檔合併資料表」。`:'資料已匯入，可選擇統計分析或生成圖表。');
   }catch(e){msg('匯入失敗：'+e.message,true);}
   finally{busy(false);}
@@ -461,7 +468,7 @@ $('reset-data').addEventListener('click',async()=>{
   if(state.worker&&state.ready){busy(true);try{await ask({op:'clear'});}catch{}busy(false);}
   else if(state.worker){state.worker.terminate();state.worker=null;state.ready=false;runtime('尚未啟動統計引擎','idle');}
   state.data=null;state.datasets=[];$('file-info').hidden=true;renderDatasetBar();
-  clearResult();clearPlot();analysisFields();plotFields();busy(false);
+  clearResult();clearPlot();analysisFields();plotFields();EXT.dropData();busy(false);
   msg('資料已清除（統計引擎保持就緒，可直接匯入下一份檔案）。');
 });
 
@@ -474,7 +481,7 @@ $('sheet').addEventListener('change',async()=>{
   finally{busy(false);}
 });
 
-$('method').addEventListener('change',()=>{analysisFields();clearResult();});
+$('method').addEventListener('change',()=>{const m=$('method').value;analysisFields();if(['km','cox'].includes(m)&&state.data&&state.survivalFor!==state.data){state.survivalFor=state.data;EXT.presetSurvival(m);}clearResult();});
 $('x').addEventListener('change',()=>{analysisFields();clearResult();});
 $('y').addEventListener('change',()=>{groupOptions();renderMultiGroups();if(eventMethods.includes($('method').value))populateEventSelect($('y').value,'event-val');if($('method').value==='km')refreshGroups('');renderTerms();clearResult();});
 for(const id of ['group-a','group-b','event-val','km-group','missing','alpha'])$(id).addEventListener('change',clearResult);
@@ -486,7 +493,7 @@ async function copyText(text,btn,doneLabel){
 function tablesToTsv(tables){return tables.map(t=>[t.title,t.headers.join('\t'),...t.rows.map(r=>r.map(fmt).join('\t'))].join('\n')).join('\n\n');}
 
 function showResult(r){
-  state.lastResult=r;
+  state.lastResult=r;EXT.addNote(r);
   const c=el('div',undefined,'result-content');
   const head=el('div',undefined,'result-head');
   head.append(el('h4',r.title));
@@ -495,7 +502,7 @@ function showResult(r){
   if(r.tables.length){const b2=el('button','複製表格','copy-btn');b2.type='button';b2.addEventListener('click',()=>copyText(tablesToTsv(r.tables),b2,'已複製表格'));actions.append(b2);}
   const edit=el('button','調整並繪圖 →','copy-btn');
   edit.type='button';edit.onclick=()=>{$('figure').scrollIntoView();$('plot-type').focus({preventScroll:true});};
-  actions.append(edit);
+  if(!EXT.methods[$('method').value])actions.append(edit);
   if(['cox','km',...groupMethods].includes($('method').value)){
     const quick=el('button','直接生成圖表','copy-btn');
     quick.type='button';
@@ -513,6 +520,7 @@ function showResult(r){
       :(r.p<r.alpha?'p < α：在設定顯著水準下拒絕虛無假設。':'p ≥ α：證據不足以拒絕虛無假設；不代表證明無差異或無關聯。');
     c.append(el('p',interp));
   }
+  if(r.figure)c.append(EXT.figure(r));
   for(const t of r.tables){c.append(el('h4',t.title),table(t.headers,t.rows));}
   if(r.notes.length){const ul=el('ul',undefined,'warning-list');for(const n of r.notes)ul.append(el('li',n));c.append(ul);}
   $('results').replaceChildren(c);
@@ -520,14 +528,16 @@ function showResult(r){
 }
 
 $('run-analysis').addEventListener('click',async()=>{
-  if(!state.data||state.busy)return;
+  if(state.busy)return;
+  if(EXT.methods[$('method').value]){EXT.runAnalysis($('method').value);return;}
+  if(!state.data)return;
   const method=$('method').value,x=$('x').value,y=$('y').value;
   const single=method==='descriptive'||method==='normality';
   if(!x||(!single&&!y)){msg('請先選擇符合條件的欄位。',true);return;}
   const req={
     op:'analyze',method,x,y,missing:$('missing').value,alpha:Number($('alpha').value),
     groupA:$('group-a').value,groupB:$('group-b').value,
-    eventVal:$('event-val').value,groupCol:$('km-group').value
+    eventVal:$('event-val').value,groupCol:$('km-group').value,p:EXT.extraP()
   };
   if(method==='cox'){
     req.terms=selectedTerms();
@@ -577,7 +587,8 @@ $('run-plot').addEventListener('click',async()=>{
   if(state.busy||!state.data)return;
   const type=$('plot-type').value,x=$('plot-x').value,y=$('plot-y').value,font=$('font').value,ff=$('font-file').files[0];
   if(type==='forest'&&!state.cox){msg('請先執行 Cox 比例風險迴歸。',true);return;}
-  if(!x||(['box','violin','scatter','km','roc'].includes(type)&&!y)){msg('請選擇符合圖表類型的欄位。',true);return;}
+  const gallery=EXT.plots[type];
+  if(!gallery&&(!x||(['box','violin','scatter','km','roc'].includes(type)&&!y))){msg('請選擇符合圖表類型的欄位。',true);return;}
   if(font==='custom'&&(!ff||ff.size>30*1024*1024)){msg('請上傳 30 MB 以內的 TTF 或 OTF 字型。',true);return;}
   busy(true);msg('正在繪製科學圖表…');
   try{
@@ -593,18 +604,21 @@ $('run-plot').addEventListener('click',async()=>{
       if(!state.cox)throw Error('請先執行 Cox 比例風險迴歸。');
       Object.assign(opts,state.cox,{op:'plot',type});
     }
+    if(gallery)Object.assign(opts,EXT.plotRequest(type));
     if(!$('welch-filter-label').hidden&&$('welch-filter').checked)opts.groups=state.groupFilter.groups;
     for(const f of ['xmin','xmax','xstep','ymin','ymax','ystep'])opts[f]=num(f);
     const r=await ask(opts,undefined,font==='custom'?await ff.arrayBuffer():undefined);
     const png=blob64(r.png,'image/png'),svg=blob64(r.svg,'image/svg+xml'),pdf=blob64(r.pdf,'application/pdf'),tiff=blob64(r.tiff,'image/tiff');
     if(state.previewUrl)URL.revokeObjectURL(state.previewUrl);
     state.plot={png,svg,pdf,tiff,pngB64:r.png};
-    state.plotMeta={type,x,y:['box','violin','scatter','km','roc'].includes(type)?y:''};
+    state.plotMeta={type,x:gallery?'':x,y:['box','violin','scatter','km','roc'].includes(type)?y:''};
     state.previewUrl=URL.createObjectURL(png);
     $('plot-image').src=state.previewUrl;$('plot-image').hidden=false;
     $('plot-panel').querySelector('.empty').hidden=true;
     $('plot-panel').classList.remove('stale');$('plot-stale').hidden=true;
-    $('plot-meta').textContent=`seaborn ${r.seaborn} · ${r.width} × ${r.height} inch · ${r.dpi} DPI · n = ${r.n} · 排除缺失 ${r.removed} 列`;
+    const caption=`seaborn ${r.seaborn} · ${r.width} × ${r.height} inch · ${r.dpi} DPI · n = ${r.n} · 排除缺失 ${r.removed} 列`;
+    $('plot-meta').textContent=caption;
+    EXT.addPlot(r.png,$('plot-title').value||$('plot-type').selectedOptions[0].textContent,caption);
     msg('圖表已生成，可下載 PNG、SVG、PDF、TIFF 或完整報告。'+r.notes.join(' '));
   }catch(e){msg('繪圖失敗：'+e.message,true);}
   finally{busy(false);}
@@ -662,6 +676,11 @@ $('download-html').addEventListener('click',()=>{
 const palettes={
   epure:['#897451','#3b5b7a','#a85a4c','#4c7c68','#7a638e','#b5843f'],
   science:['#0065a3','#e64b35','#008878','#644693','#f19c31','#49352c'],
+  nejm:['#bc3c29','#0072b5','#e18727','#20854e','#7876b1','#6f99ad'],
+  lancet:['#00468b','#ed0000','#42b540','#0099b4','#925e9f','#fdaf91'],
+  jama:['#374e55','#df8f44','#00a1d5','#b24745','#79af97','#6a6599'],
+  jco:['#0073c2','#efc000','#868686','#cd534c','#7aa6dc','#003c67'],
+  gray:['#222222','#888888','#555555','#bbbbbb','#777777','#dddddd'],
   nature:['#3c5488','#00a087','#e64b35','#4dbbd5','#8491b4','#f39b7f'],
   accessible:['#0072b2','#d55e00','#009e73','#cc79a7','#e69f00','#56b4e9']
 };
@@ -675,7 +694,8 @@ function renderTerms(){
   if(panel.hidden)return;
   const old=panel.boundData===state.data?selectedTerms():[];panel.boundData=state.data;
   $('terms').replaceChildren();
-  for(const c of state.data?.columns||[]){
+  const all=state.data?.columns||[];
+  for(const c of [...all.filter(c=>c.derived),...all.filter(c=>!c.derived)]){
     if([$('x').value,$('y').value].includes(c.name)||c.unique<2||(!c.numeric&&c.unique>20))continue;
     const row=el('div',undefined,'term'), label=el('label'), box=el('input'), choice=el('select');
     box.type='checkbox';box.value=c.name;
@@ -698,7 +718,7 @@ function selectedTerms(){
 function renderStyles(reset=false){
   const t=$('plot-type').value,km=t==='km',forest=t==='forest';
   $('km-style').hidden=!km;$('forest-style').hidden=!forest;
-  $('point-style').hidden=!['box','violin','scatter'].includes(t);
+  $('point-style').hidden=!['box','violin','scatter','strip','swarm','resid','lmplot','relplot','pairplot','pairgrid','jointgrid','facetgrid','objects'].includes(t);
   $('p-style').hidden=!km&&!forest;$('p-position').hidden=!km;
   $('legend-config').hidden=!km&&t!=='roc';
   $('plot-x-label').hidden=forest;
@@ -727,7 +747,7 @@ function styles(){
   const opts={colors:Array.from({length:30},(_,i)=>picks[i]?.value||(i?palette[i%palette.length]:$('plot-color').value)),
     colorMap:Object.fromEntries(picks.map(p=>[p.parentElement.textContent,p.value])),
     riskTitle:$('riskTitle').value,forestLabels:[...$('forest-labels').querySelectorAll('input')].map(i=>i.value.trim())};
-  for(const k of ['risk','showP','legend','showStats'])opts[k]=$(k).checked;
+  for(const k of ['risk','showP','legend','showStats','showCI'])opts[k]=$(k).checked;
   for(const [k,v] of Object.entries({titleSize:size+2,axisSize:size,tickSize:size-1,legendSize:size-1,statSize:size-1,riskSize:size-2,riskTitleSize:size,groupSize:size-2,pointSize:4,opacity:65,markerSize:7,lineWidth:2,pX:3,pY:8})){
     if($(k).closest('[hidden]')===null&&!$(k).checkValidity())throw Error('請確認「'+$(k).parentElement.firstChild.textContent+'」的數值範圍。');
     opts[k]=$(k).checkValidity()?(num(k)??v):v;
@@ -753,4 +773,4 @@ function prepareForest(req,r){
 }
 
 
-analysisFields();plotFields();busy(false);
+EXT.init();analysisFields();plotFields();busy(false);

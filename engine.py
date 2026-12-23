@@ -15,7 +15,7 @@ ACTIVE_ID = None
 NEXT_DS_ID = 1
 LAST_RESULT = None
 
-MISSING = ['', 'NA', 'N/A', '#N/A', '#NA', 'NaN', 'NULL', 'null', 'na', 'nan', '#VALUE!', '#DIV/0!', '#REF!', '#NAME?', '#NUM!']
+MISSING = ['', 'NA', 'N/A', '#N/A', '#NA', 'NaN', 'NULL', 'null', 'na', 'nan', '#VALUE!', '#DIV/0!', '#REF!', '#NAME?', '#NUM!', '.', '?', 'missing']
 MISSING_LOWER = {m.lower() for m in MISSING}
 
 def active_ds():
@@ -32,6 +32,24 @@ def dataset_list():
         {'id': k, 'name': v['name'], 'rows': len(v['df']), 'cols': len(v['df'].columns), 'columns': list(v['df'].columns), 'active': k == ACTIVE_ID}
         for k, v in DATASETS.items()
     ]
+
+ALT_NAME = {'two-sided': '（雙尾）', 'greater': '（單尾，大於）', 'less': '（單尾，小於）'}
+
+def level_order(col, values):
+    """Category order: derived low-to-high levels first, then numeric or natural order."""
+    seen = [str(v) for v in dict.fromkeys(pd.Series(values).dropna().astype(str))]
+    ds = active_ds()
+    known = (ds or {}).get('levels', {}).get(col)
+    if known: return [v for v in known if v in seen] + [v for v in seen if v not in known]
+    try: return sorted(seen, key=float)
+    except ValueError: return sorted(seen)
+
+def split_groups(a, col):
+    """(name, sub-frame) pairs in level order for derived columns, otherwise in data order."""
+    s = a[col].astype(str)
+    ds = active_ds()
+    order = level_order(col, s) if col in (ds or {}).get('levels', {}) else list(dict.fromkeys(s))
+    return [(g, a[s == g]) for g in order]
 
 def finite(v):
     if isinstance(v, (np.integer,)): return int(v)
@@ -93,7 +111,7 @@ def describe_dataset(page=1, page_size=20):
         if 0 < count <= 100:
             non_null = s.dropna().astype(str)
             vc = non_null.value_counts(sort=False)
-            cats = list(dict.fromkeys(non_null.tolist()))
+            cats = level_order(c, non_null) if c in ds.get('levels', {}) else list(dict.fromkeys(non_null.tolist()))
             counts = {k: int(vc[k]) for k in cats}
         columns.append({
             'name': c,
@@ -103,6 +121,7 @@ def describe_dataset(page=1, page_size=20):
             'unique': count,
             'categories': cats,
             'counts': counts,
+            'derived': c in ds.get('levels', {}),
         })
     total = len(df)
     ps = max(1, min(500, int(page_size)))
@@ -150,7 +169,7 @@ def parse_raw(name, raw, sheet=None):
     ext = name.lower().rsplit('.', 1)[-1]
     sheets = []
     selected = None
-    if ext in ['csv', 'tsv']:
+    if ext in ['csv', 'tsv', 'txt']:
         for enc in ['utf-8-sig', 'utf-8', 'big5', 'cp950']:
             try:
                 s = raw.decode(enc)
@@ -160,12 +179,19 @@ def parse_raw(name, raw, sheet=None):
         else:
             raise ValueError('無法辨識文字編碼，請改存 UTF-8 CSV。')
         sep = '\t' if ext == 'tsv' else ','
-        if ext == 'csv':
+        if ext != 'tsv':
             try:
                 sep = csv.Sniffer().sniff(s[:4096], delimiters=',;\t').delimiter
             except csv.Error:
                 pass
         d = pd.read_csv(io.StringIO(s), sep=sep, engine='python', keep_default_na=False, na_values=MISSING)
+    elif ext == 'json':
+        try: obj = json.loads(raw.decode('utf-8-sig'))
+        except ValueError: raise ValueError('JSON 格式無法解析，請確認為 UTF-8 編碼。')
+        if isinstance(obj, dict) and isinstance(obj.get('data'), list): obj = obj['data']
+        try: d = pd.DataFrame(obj)
+        except ValueError: raise ValueError('JSON 需為物件陣列，例如 [{"age": 60}, …]。')
+        if d.map(lambda v: isinstance(v, (list, dict))).to_numpy().any(): raise ValueError('JSON 含巢狀資料，請先展開為表格。')
     elif ext in ['xlsx', 'xls']:
         with pd.ExcelFile(io.BytesIO(raw), engine='openpyxl' if ext == 'xlsx' else 'xlrd') as xf:
             sheets = xf.sheet_names
@@ -192,6 +218,7 @@ def switch_sheet(sheet):
     ds['df'] = clean
     ds['sheets'] = sheets
     ds['sheet'] = selected
+    ds['levels'] = {}
     return describe_dataset()
 
 def select_dataset(ds_id):
@@ -235,7 +262,8 @@ def merge_datasets(r):
     clean = normalize(merged)
     ds_id = f'ds_{NEXT_DS_ID}'
     NEXT_DS_ID += 1
-    DATASETS[ds_id] = {'name': mname, 'raw': None, 'sheets': [], 'sheet': None, 'df': clean}
+    levels = {k: v for d in (right_ds, left_ds) for k, v in d.get('levels', {}).items() if k in clean.columns}
+    DATASETS[ds_id] = {'name': mname, 'raw': None, 'sheets': [], 'sheet': None, 'df': clean, 'levels': levels}
     ACTIVE_ID = ds_id
     return describe_dataset()
 
@@ -331,7 +359,29 @@ def km_curve(times, events):
             break
     return xs, ys, cens_t, cens_s, med
 
-def logrank_test(groups_te):
+def km_band(times, events, alpha=.05):
+    """Survival with log(-log) Greenwood limits at each event time, and the median with its CI."""
+    t = np.unique(times[events == 1])
+    risk = np.array([(times >= u).sum() for u in t], dtype=float)
+    d = np.array([((times == u) & (events == 1)).sum() for u in t], dtype=float)
+    s = np.cumprod(1 - d / risk) if len(t) else np.array([])
+    with np.errstate(divide='ignore', invalid='ignore'):
+        se = np.sqrt(np.cumsum(d / (risk * (risk - d)))) / np.abs(np.log(s))
+        z = stats.norm.ppf(1 - alpha / 2)
+        lo, hi = s ** np.exp(z * se), s ** np.exp(-z * se)
+    lo, hi = np.where(np.isfinite(lo), lo, 0.), np.where(np.isfinite(hi), hi, 0.)
+    def first(v):
+        i = np.where(v <= .5 + 1e-12)[0]
+        return float(t[i[0]]) if len(i) else None
+    return t, s, lo, hi, first(s), first(lo), first(hi)
+
+def surv_at(times, events, when, alpha=.05):
+    t, s, lo, hi, *_ = km_band(times, events, alpha)
+    i = np.searchsorted(t, when, side='right') - 1
+    est = (1., 1., 1.) if i < 0 else (float(s[i]), float(lo[i]), float(hi[i]))
+    return [*est, int((times >= when).sum())]
+
+def logrank_test(groups_te, weight='logrank'):
     # groups_te: list of (name, times_arr, events_arr)
     k = len(groups_te)
     all_t = np.concatenate([g[1] for g in groups_te])
@@ -342,6 +392,7 @@ def logrank_test(groups_te):
     O = np.zeros(k)
     E = np.zeros(k)
     V = np.zeros((k, k))
+    peto = 1.0
     for ut in event_times:
         n_i = np.array([np.sum(g[1] >= ut) for g in groups_te], dtype=float)
         d_i = np.array([np.sum((g[1] == ut) & (g[2] == 1)) for g in groups_te], dtype=float)
@@ -349,9 +400,11 @@ def logrank_test(groups_te):
         D = np.sum(d_i)
         if N <= 1 or D == 0:
             continue
-        O += d_i
-        E += n_i * (D / N)
-        factor = D * (N - D) / (N * N * (N - 1))
+        peto *= 1 - D / (N + 1)
+        w = {'wilcoxon': N, 'tarone': math.sqrt(N), 'peto': peto}.get(weight, 1.0)
+        O += w * d_i
+        E += w * n_i * (D / N)
+        factor = w * w * D * (N - D) / (N * N * (N - 1))
         for i in range(k):
             for j in range(k):
                 if i == j:
@@ -367,6 +420,12 @@ def logrank_test(groups_te):
     df = k - 1
     p = float(stats.chi2.sf(chi2, df))
     return chi2, df, p, O, E
+
+def time_points(groups, opts):
+    pts = numlist(opts.get('timepoints'))
+    if any(v < 0 for v in pts) or len(pts) > 12: raise ValueError('請輸入最多 12 個非負的時間點。')
+    if not pts: return []
+    return [table('特定時間點存活率', ['組別', '時間', '存活率', '95% CI 下限', '95% CI 上限', '仍在追蹤人數'], [[g, v, *surv_at(t, e, v)] for g, t, e in groups for v in pts])]
 
 def compute_roc(scores, y_bin):
     pos = np.sum(y_bin == 1)
@@ -398,7 +457,10 @@ def fit_cox(r):
     x, y, event = r['x'], r['y'], r['eventVal']
     terms = r.get('terms', [])
     if not terms: raise ValueError('請至少選擇一個共變數。')
-    a, removed = data_for([x, y] + [t['name'] for t in terms], r.get('missing','drop'))
+    strata = (r.get('p') or {}).get('strata') or None
+    names = [t['name'] for t in terms]
+    if strata in (x, y, *names): raise ValueError('分層變數不可與時間、事件或共變數相同。')
+    a, removed = data_for([x, y] + names + ([strata] if strata else []), r.get('missing','drop'))
     times = numeric(a[x])
     status = (a[y].astype(str) == event).to_numpy(dtype=int)
     if np.any(times < 0) or not status.sum(): raise ValueError('請檢查時間是否非負，並確認有觀察到指定事件。')
@@ -410,7 +472,7 @@ def fit_cox(r):
             labels.append(key)
         else:
             values = a[key].astype(str)
-            levels = list(values.unique())
+            levels = level_order(key, values)
             if len(levels)<2 or t['ref'] not in levels:
                 raise ValueError(f'{key} 缺少參照組或可比較的組別。')
             for level in levels:
@@ -426,7 +488,7 @@ def fit_cox(r):
     try:
         with warnings.catch_warnings(), np.errstate(over='raise', invalid='raise', divide='raise'):
             warnings.simplefilter('error', ConvergenceWarning)
-            model = PHReg(times, z, status=status, ties='efron')
+            model = PHReg(times, z, status=status, ties='efron', strata=a[strata].astype(str).to_numpy() if strata else None)
             fit = model.fit(disp=False, maxiter=100)
             beta, se = fit.params/sd, fit.bse/sd
             limits = np.exp(fit.conf_int(alpha=.05)/sd[:,None])
@@ -438,13 +500,18 @@ def fit_cox(r):
     rows = [[label, beta[i], se[i], hr[i], *limits[i], fit.pvalues[i]] for i,label in enumerate(labels)]
     notes = [f'{x} 為時間，{y} = {event} 為事件，其餘為右設限。採 Efron 法處理同時事件，報告雙尾 Wald 檢定及 95% CI。', '連續變數以每增加 1 單位解讀。請另行檢查比例風險假設。']
     if status.sum()<10*len(labels): notes.append('相對於估計參數，事件數偏少，估計可能不穩定。')
-    return a, removed, int(status.sum()), rows, notes
+    if strata: notes.insert(1, f'以「{strata}」分層，各層有各自的基準風險。')
+    return a, removed, int(status.sum()), rows, notes, (status, z, model, fit, labels, strata)
 
 
 def draw_forest(ax, fig, rows, r, size, color):
     count = len(rows)
     labels = r.get('forestLabels', [])
-    names = [wrap_label((labels[i] if i<len(labels) else '') or row[0], 26) for i,row in enumerate(rows)]
+    def auto_name(text):
+        if ' vs ' not in text or ': ' not in text: return wrap_label(text, 26)
+        head, rest = text.split(': ', 1)
+        return '\n'.join([wrap_label(head, 34), *(rest.split(' vs ', 1)[0:1]), 'vs ' + rest.split(' vs ', 1)[1]])
+    names = [wrap_label(labels[i], 26) if i<len(labels) and labels[i] else auto_name(row[0]) for i,row in enumerate(rows)]
     height = max(fig.get_figheight(), 1.7 + sum(1+n.count('\n') for n in names)*size*.034)
     if height > 22: raise ValueError('森林圖過高，請縮小字級或減少變數。')
     fig.set_size_inches(max(5,fig.get_figwidth()), height)
@@ -491,12 +558,20 @@ def draw_risk(ax, groups, r):
 
 
 
+def band(ax, times, events, color):
+    t, _, lo, hi, *_ = km_band(times, events)
+    if len(t):
+        end = max(float(np.max(times)), t[-1])
+        ax.fill_between(np.r_[0, t, end], np.r_[1, lo, lo[-1]], np.r_[1, hi, hi[-1]], step='post', color=color, alpha=.15, lw=0)
+
 def analyze(r):
     method = r['method']
     x = r['x']
     y = r.get('y')
     alpha = float(r.get('alpha', .05))
     miss = r.get('missing', 'drop')
+    alt = (r.get('p') or {}).get('alt') or 'two-sided'
+    if alt not in ALT_NAME: raise ValueError('對立假設設定無效。')
 
     if method == 'descriptive':
         a, removed = data_for([x], miss)
@@ -535,20 +610,20 @@ def analyze(r):
         if method == 'paired_t':
             sd = float(np.std(diff, ddof=1))
             if sd == 0: raise ValueError('成對差值全為零，無法進行成對 t 檢定。')
-            t, p = stats.ttest_rel(u, v)
+            t, p = stats.ttest_rel(u, v, alternative=alt)
             md = float(np.mean(diff))
             se = sd / math.sqrt(n)
             crit = stats.t.ppf(1 - alpha / 2, n - 1)
             dz = md / sd
             ci_lo, ci_hi = md - crit * se, md + crit * se
             summary = f"Paired t({n-1}) = {t:.2f}, {fmt_p(p)}, ΔM = {md:.2f}, {100*(1-alpha):g}% CI [{ci_lo:.2f}, {ci_hi:.2f}], dz = {dz:.2f}"
-            return result('成對樣本 t 檢定（Paired t-test）', n, removed, [('t', t), ('df', n - 1), ('p', p), ('平均差', md), ("Cohen's dz", dz)], tbl + [table(f'{100*(1-alpha):g}% 信賴區間', ['平均差下限', '平均差上限'], [[ci_lo, ci_hi]])], ['假設成對差值近似常態分布；若差值明顯偏態，建議改用 Wilcoxon 符號等級檢定。'], p, alpha, summary=summary)
+            return result('成對樣本 t 檢定（Paired t-test）' + ALT_NAME[alt], n, removed, [('t', t), ('df', n - 1), ('p', p), ('平均差', md), ("Cohen's dz", dz)], tbl + [table(f'{100*(1-alpha):g}% 信賴區間', ['平均差下限', '平均差上限'], [[ci_lo, ci_hi]])], ['假設成對差值近似常態分布；若差值明顯偏態，建議改用 Wilcoxon 符號等級檢定。'], p, alpha, summary=summary)
         nz = diff[diff != 0]
         if len(nz) == 0: raise ValueError('所有配對差值皆為 0，無法進行 Wilcoxon 檢定。')
-        w, p = stats.wilcoxon(u, v, alternative='two-sided')
+        w, p = stats.wilcoxon(u, v, alternative=alt)
         mdn = float(np.median(diff))
         summary = f"Wilcoxon W = {w:.1f}, {fmt_p(p)}, Mdn diff = {mdn:.2f} (n = {n})"
-        return result('Wilcoxon 符號等級檢定（成對無母數）', n, removed, [('W', w), ('p', p), ('中位數差', mdn), ('非零對數', len(nz))], tbl, ['無母數成對比較，不要求差值服從常態分布。'], p, alpha, summary=summary)
+        return result('Wilcoxon 符號等級檢定（成對無母數）' + ALT_NAME[alt], n, removed, [('W', w), ('p', p), ('中位數差', mdn), ('非零對數', len(nz))], tbl, ['無母數成對比較，不要求差值服從常態分布。'], p, alpha, summary=summary)
 
     if method in ('welch', 'mannwhitney', 'anova', 'welch_anova', 'kruskal'):
         a, removed = data_for([x, y], miss)
@@ -569,7 +644,7 @@ def analyze(r):
                 b = a[a[y].isin(sel_groups)]
                 excluded = len(a) - len(b)
                 a = b
-            groups = list(a.groupby(y, sort=False)[x])
+            groups = [(g, s[x]) for g, s in split_groups(a, y)]
 
         if len(groups) < 2 or len(groups) > 30:
             raise ValueError('分析需要 2–30 個有效獨立組別。')
@@ -584,22 +659,22 @@ def analyze(r):
         if method == 'welch':
             v1, v2 = [np.var(v, ddof=1) / len(v) for v in arr]
             if v1 + v2 == 0: raise ValueError('兩組皆無變異，無法進行 Welch t 檢定。')
-            t, p = stats.ttest_ind(*arr, equal_var=False)
+            t, p = stats.ttest_ind(*arr, equal_var=False, alternative=alt)
             df = (v1 + v2) ** 2 / (v1 * v1 / (len(arr[0]) - 1) + v2 * v2 / (len(arr[1]) - 1))
             diff = np.mean(arr[0]) - np.mean(arr[1])
             se = np.sqrt(v1 + v2)
             crit = stats.t.ppf(1 - alpha / 2, df)
             ci_lo, ci_hi = diff - crit * se, diff + crit * se
             summary = f"Welch's t({df:.2f}) = {t:.2f}, {fmt_p(p)}, ΔM = {diff:.2f}, {100*(1-alpha):g}% CI [{ci_lo:.2f}, {ci_hi:.2f}]"
-            return result('Welch 獨立樣本 t 檢定（雙尾）', len(a), removed, [('t', t), ('df', df), ('p', p), ('平均差', diff)], tbl + [table(f'{100*(1-alpha):g}% 信賴區間', ['平均差下限', '平均差上限'], [[ci_lo, ci_hi]])], ['假設兩組獨立，樣本來自近似常態群體（或有足夠樣本）。未要求等變異。'], p, alpha, excluded, summary)
+            return result('Welch 獨立樣本 t 檢定' + ALT_NAME[alt], len(a), removed, [('t', t), ('df', df), ('p', p), ('平均差', diff)], tbl + [table(f'{100*(1-alpha):g}% 信賴區間', ['平均差下限', '平均差上限'], [[ci_lo, ci_hi]])], ['假設兩組獨立，樣本來自近似常態群體（或有足夠樣本）。未要求等變異。'], p, alpha, excluded, summary)
 
         if method == 'mannwhitney':
-            u, p = stats.mannwhitneyu(arr[0], arr[1], alternative='two-sided')
+            u, p = stats.mannwhitneyu(arr[0], arr[1], alternative=alt)
             n1, n2 = len(arr[0]), len(arr[1])
             r_rb = 1 - (2 * u) / (n1 * n2)
             mdiff = np.median(arr[0]) - np.median(arr[1])
             summary = f"Mann-Whitney U = {u:.1f}, {fmt_p(p)}, r = {abs(r_rb):.2f} ({gnames[0]} Mdn = {np.median(arr[0]):.2f} vs {gnames[1]} Mdn = {np.median(arr[1]):.2f})"
-            return result('Mann-Whitney U 檢定（雙尾無母數）', len(a), removed, [('U', u), ('p', p), ('中位數差', mdiff), ('Rank-biserial r', r_rb)], tbl, ['無母數檢定，不要求常態分布，適合偏態或含離群值的獨立兩組比較。'], p, alpha, excluded, summary)
+            return result('Mann-Whitney U 檢定' + ALT_NAME[alt], len(a), removed, [('U', u), ('p', p), ('中位數差', mdiff), ('Rank-biserial r', r_rb)], tbl, ['無母數檢定，不要求常態分布，適合偏態或含離群值的獨立兩組比較。'], p, alpha, excluded, summary)
 
         if method == 'kruskal':
             h, p = stats.kruskal(*arr)
@@ -636,6 +711,17 @@ def analyze(r):
             df1 = k - 1
             df2 = float((k * k - 1) / (3 * lam))
             p = float(stats.f.sf(f_val, df1, df2))
+            ph = []
+            for i in range(k):
+                for j in range(i + 1, k):
+                    vi, vj = variances[i] / ns[i], variances[j] / ns[j]
+                    se = math.sqrt((vi + vj) / 2)
+                    dof = (vi + vj) ** 2 / (vi ** 2 / (ns[i] - 1) + vj ** 2 / (ns[j] - 1))
+                    md = means[i] - means[j]
+                    half = float(stats.studentized_range.ppf(1 - alpha, k, dof)) * se
+                    pg = float(stats.studentized_range.sf(abs(md) / se, k, dof))
+                    ph.append([gnames[i], gnames[j], md, md - half, md + half, pg, '顯著' if pg < alpha else '不顯著'])
+            if k <= 12: tbl.append(table('事後多重比較（Games-Howell）', ['組別 A', '組別 B', '平均差 (A−B)', 'CI 下限', 'CI 上限', '校正 p', '判定'], ph))
             summary = f"Welch's ANOVA F({df1}, {df2:.2f}) = {f_val:.2f}, {fmt_p(p)}"
             return result('Welch 單因子 ANOVA（不等變異）', len(a), removed, [('Welch F', f_val), ('df 1', df1), ('df 2', df2), ('p', p)], tbl, ['不要求各組變異數相等，當 Levene 檢定顯著時可替代傳統 ANOVA。'], p, alpha, excluded, summary)
 
@@ -751,10 +837,22 @@ def analyze(r):
         return result('二元羅吉斯迴歸（Logistic Regression）', n, removed, [('Odds Ratio', or_val), ('OR 下限', or_lo), ('OR 上限', or_hi), ('p', p_val)], tbl, [f'以「{y} = {ev}」為陽性事件（共 {int(np.sum(y_bin))} 筆）；OR 代表 {x} 每增加 1 單位的勝算比。'], p_val, alpha, summary=summary)
 
     if method == 'cox':
-        a, removed, events, rows, notes = fit_cox(r)
-        return result('Cox 比例風險迴歸',len(a),removed,[('事件數',events),('設限數',len(a)-events),('模型參數',len(rows))],
-                      [table('風險比與信賴區間',['變數 / 比較','β','SE','HR','95% CI 下限','95% CI 上限','p'],rows)],notes,
-                      summary=f'Cox PH (Efron), n = {len(a)}, events = {events}. '+notes[0])
+        a, removed, events, rows, notes, parts = fit_cox(r)
+        tables = [table('風險比與信賴區間',['變數 / 比較','β','SE','HR','95% CI 下限','95% CI 上限','p'],rows)]
+        if len(r['terms']) > 1:
+            tables[0]['title'] = '調整後風險比（多變項模型）'
+            crude = []
+            for t in r['terms']:
+                try: crude += [[q[0], *q[3:]] for q in fit_cox({**r, 'terms': [t]})[3]]
+                except ValueError as exc: crude.append([t['name'], None, None, None, str(exc)])
+            tables.append(table('單變項風險比（各自配適）', ['變數 / 比較', 'HR', '95% CI 下限', '95% CI 上限', 'p'], crude))
+        tables += cox_extras(a, x, *parts)
+        head = [('事件數',events),('設限數',len(a)-events)]
+        one = rows[0]
+        text = f'Cox PH (Efron), n = {len(a)}, events = {events}. ' + '; '.join(f'{q[0]}: HR = {q[3]:.3f} (95% CI {q[4]:.3f}–{q[5]:.3f}), {fmt_p(q[6])}' for q in rows)
+        if len(rows) == 1: head = [('HR',one[3]),('95% CI 下限',one[4]),('95% CI 上限',one[5]),('p',one[6]),*head]
+        else: head.append(('模型參數',len(rows)))
+        return result('Cox 比例風險迴歸',len(a),removed,head,tables,notes,summary=text)
 
     if method == 'km':
         group_col = r.get('groupCol') or ''
@@ -771,20 +869,32 @@ def analyze(r):
             a[group_col] = a[group_col].astype(str)
             grp_list = []
             sum_rows = []
-            for g, sub in a.groupby(group_col, sort=False):
+            for g, sub in split_groups(a, group_col):
                 t_g = numeric(sub[x])
                 e_g = (sub[y].astype(str) == ev).astype(int).to_numpy()
-                _, _, _, _, med = km_curve(t_g, e_g)
+                _, _, _, _, med, mlo, mhi = km_band(t_g, e_g)
                 grp_list.append((g, t_g, e_g))
-                sum_rows.append([g, len(t_g), int(np.sum(e_g)), int(len(t_g) - np.sum(e_g)), med])
+                sum_rows.append([g, len(t_g), int(np.sum(e_g)), int(len(t_g) - np.sum(e_g)), med, mlo, mhi])
             if len(grp_list) < 2 or len(grp_list) > 20:
                 raise ValueError('存活分組比較需要 2–20 個組別。')
-            chi2, df, p, O, E = logrank_test(grp_list)
-            tbl = [table(f'各組存活摘要（事件 = {ev}）', [group_col, 'n', '事件數', '設限數', '中位存活時間'], sum_rows)]
-            summary = f"Kaplan-Meier Log-rank test ({group_col}): χ²({df}) = {chi2:.2f}, {fmt_p(p)} (n = {len(a)}, events = {int(np.sum(events))})"
-            return result('Kaplan-Meier 存活分析（Log-rank 檢定）', len(a), removed, [('Log-rank χ²', chi2), ('df', df), ('p', p), ('總事件數', int(np.sum(events)))], tbl, [f'以「{y} = {ev}」為事件發生，其餘視為右設限（censored）。中位存活時間為 — 表示存活率尚未降至 50%。'], p, alpha, summary=summary)
-        _, _, _, _, med = km_curve(times, events)
-        tbl = [table(f'整體存活摘要（事件 = {ev}）', ['n', '事件數', '設限數', '中位存活時間'], [[len(times), int(np.sum(events)), int(len(times) - np.sum(events)), med]])]
+            opts = r.get('p') or {}
+            weight = opts.get('weight') or 'logrank'
+            wname = {'logrank': 'Log-rank', 'wilcoxon': 'Gehan-Breslow-Wilcoxon', 'tarone': 'Tarone-Ware', 'peto': 'Peto-Peto'}[weight]
+            chi2, df, p, O, E = logrank_test(grp_list, weight)
+            tbl = [table(f'各組存活摘要（事件 = {ev}）', [group_col, 'n', '事件數', '設限數', '中位存活時間', '95% CI 下限', '95% CI 上限'], sum_rows)]
+            if len(grp_list) > 2:
+                prs = [(u, v) for i, u in enumerate(grp_list) for v in grp_list[i + 1:]]
+                got = []
+                for u, v in prs:
+                    try: got.append(logrank_test([u, v], weight))
+                    except ValueError: got.append((None, None, 1.0))
+                q = holm_adjust([g[2] for g in got])
+                tbl.append(table(f'兩兩比較（{wname}，Holm 校正）', ['組別 A', '組別 B', 'χ²', '原始 p', '校正 p'], [[u[0], v[0], g[0], g[2], float(k)] for (u, v), g, k in zip(prs, got, q)]))
+            tbl += time_points(grp_list, opts)
+            summary = f"Kaplan-Meier {wname} test ({group_col}): χ²({df}) = {chi2:.2f}, {fmt_p(p)} (n = {len(a)}, events = {int(np.sum(events))})"
+            return result(f'Kaplan-Meier 存活分析（{wname} 檢定）', len(a), removed, [(f'{wname} χ²', chi2), ('df', df), ('p', p), ('總事件數', int(np.sum(events)))], tbl, [f'以「{y} = {ev}」為事件發生，其餘視為右設限（censored）。中位存活時間為 — 表示存活率尚未降至 50%。'], p, alpha, summary=summary)
+        _, _, _, _, med, mlo, mhi = km_band(times, events)
+        tbl = [table(f'整體存活摘要（事件 = {ev}）', ['n', '事件數', '設限數', '中位存活時間', '95% CI 下限', '95% CI 上限'], [[len(times), int(np.sum(events)), int(len(times) - np.sum(events)), med, mlo, mhi]])] + time_points([('全體', times, events)], r.get('p') or {})
         summary = f"Kaplan-Meier (n = {len(times)}, events = {int(np.sum(events))}): Median survival = {f'{med:.2f}' if med is not None else 'Not reached'}"
         return result('Kaplan-Meier 整體存活分析', len(a), removed, [('樣本數 n', len(times)), ('事件數', int(np.sum(events))), ('設限數', int(len(times) - np.sum(events))), ('中位存活', med)], tbl, [f'以「{y} = {ev}」為事件發生；如需比較組間存活差異，請選擇分組欄位。'], None, alpha, summary=summary)
 
@@ -810,13 +920,14 @@ def analyze(r):
         a, removed = data_for([x, y], miss)
         if a[x].nunique() > 50 or a[y].nunique() > 50: raise ValueError('類別數過多（上限各 50）；請選擇類別欄位。')
         ct = pd.crosstab(a[x].astype(str), a[y].astype(str))
+        yates = bool((r.get('p') or {}).get('yates')) and ct.shape == (2, 2)
         if min(ct.shape) < 2: raise ValueError('卡方獨立性檢定需要至少 2×2 列聯表。')
-        chi, p, df, expected = stats.chi2_contingency(ct, correction=False)
+        chi, p, df, expected = stats.chi2_contingency(ct, correction=yates)
         n = int(ct.values.sum())
         cramer = np.sqrt(chi / (n * min(ct.shape[0] - 1, ct.shape[1] - 1)))
         under = int((expected < 5).sum())
         pct = under / expected.size * 100
-        notes = ['使用 Pearson χ²（不做 Yates 連續性校正）；觀察值須獨立。']
+        notes = [f'使用 Pearson χ²（{"已" if yates else "不"}做 Yates 連續性校正）；觀察值須獨立。']
         metrics = [('χ²', chi), ('df', df), ('p', p), ('Cramér V', cramer)]
         if ct.shape == (2, 2):
             _, fisher_p = stats.fisher_exact(ct.values)
@@ -869,7 +980,7 @@ def plot(r):
         fig, ax = plt.subplots(figsize=(width, height))
         try:
             if typ == 'forest':
-                a, removed, events, rows, extra = fit_cox(r)
+                a, removed, events, rows, extra, _ = fit_cox(r)
                 notes.extend(extra[2:])
                 draw_forest(ax,fig,rows,r,size,color)
             elif typ == 'km':
@@ -886,12 +997,13 @@ def plot(r):
                 if group_col and group_col in a.columns:
                     a[group_col] = a[group_col].astype(str)
                     grp_list = []
-                    for idx, (g, sub) in enumerate(a.groupby(group_col, sort=False)):
+                    for idx, (g, sub) in enumerate(split_groups(a, group_col)):
                         t_g = numeric(sub[x])
                         e_g = (sub[y].astype(str) == ev).astype(int).to_numpy()
                         xs, s_y, ct, cs, _ = km_curve(t_g, e_g)
                         c_i = r['colorMap'].get(str(g),palette[idx % len(palette)])
                         ax.step(xs, s_y, where='post', color=c_i, lw=r['lineWidth'], label=f'{g} (n={len(t_g)})')
+                        if r.get('showCI'): band(ax, t_g, e_g, c_i)
                         if ct: ax.scatter(ct, cs, marker='+', color=c_i, s=36, linewidths=1.2, zorder=3)
                         grp_list.append((g, t_g, e_g))
                     if len(grp_list) >= 2:
@@ -907,6 +1019,7 @@ def plot(r):
                     grp_list = [('All',times,e_all)]
                     xs, s_y, ct, cs, _ = km_curve(times, e_all)
                     ax.step(xs, s_y, where='post', color=color, lw=r['lineWidth'], label=f'All (n={len(times)})')
+                    if r.get('showCI'): band(ax, times, e_all, color)
                     if ct: ax.scatter(ct, cs, marker='+', color=color, s=36, linewidths=1.2, zorder=3)
                     ax.legend(frameon=False, fontsize=size - 1)
                 ax.set_ylim(-0.02, 1.05)
@@ -955,7 +1068,7 @@ def plot(r):
                     elif order_mode == 'count_desc':
                         cat_order = a[x].value_counts().index.tolist()
                     else:
-                        cat_order = list(dict.fromkeys(a[x].tolist()))
+                        cat_order = [g for g, _ in split_groups(a, x)]
 
                 if typ == 'box':
                     sns.boxplot(data=a, x=x, y=y, order=cat_order, hue=x, hue_order=cat_order, palette=[r['colorMap'].get(str(v),color) for v in cat_order], legend=False, dodge=False, ax=ax, width=.5, showfliers=not show_points)

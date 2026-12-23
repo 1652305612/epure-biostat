@@ -70,3 +70,29 @@ button.chip:hover,button.chip.active{border-color:#bda987;background:#2c2a24;col
 #design input, #design select, #terms select { background-color:#101215; color:#eee9df }
 #design .muted, #cox-panel .muted { color:#c8c4bb; line-height:1.7 }
 @media(max-width:620px){#terms .term{grid-template-columns:1fr;gap:0}#design,#cox-panel{padding:14px}#design .form-grid{grid-template-columns:1fr}}
+
+/* Preparation, extended forms, notebook */
+.journey-rail{grid-template-columns:repeat(5,minmax(0,1fr))}
+.prep-block{border-top:1px solid #434449;padding:24px 0}
+.prep-block>h4{font:400 21px/1.4 var(--serif);color:#efe7d9;margin-bottom:6px}
+.prep-block .button{margin-top:14px}
+.extra-form{margin-top:20px}
+.extra-form [hidden],#cut-form [hidden],.picker [hidden]{display:none!important}
+.picker-wrap{margin-top:16px}.picker-wrap>strong{font-size:14px;font-weight:600;color:#e0d9ce}
+.picker{margin-top:8px;padding:12px 14px;border:1px solid #4d4c49;background:#16181c}
+.picker-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px;overflow-wrap:anywhere}
+.picker-bar input{width:200px;min-height:36px;margin:0;padding:5px 10px;font-size:13px;background:#1b1d22;border:1px solid #5c5b59;color:#eee9df}
+.picker-list{display:flex;flex-wrap:wrap;gap:8px;max-height:210px;overflow-y:auto}
+.picker .group-chip{max-width:100%;overflow-wrap:anywhere}
+.group-chip:has(input:checked){border-color:#bda987;background:#2c2a24;color:#fff}
+#cut-form{margin-top:16px}
+.flag{display:flex;align-items:center;gap:10px;margin-top:14px;cursor:pointer}
+.flag input[type=checkbox]{width:17px;height:17px;min-height:17px;margin:0;accent-color:#bda987;flex:none}
+.prep-block .table-wrap,.note-item .table-wrap{max-height:380px}.prep-block thead th,.note-item thead th{position:sticky;top:0}
+#open-power{margin-bottom:18px}
+.next-actions{margin-top:16px;flex-wrap:wrap}
+.inline-figure{margin:16px 0}.inline-figure img{display:block;max-width:100%;max-height:560px;border:1px solid #dad2c4;margin-bottom:10px}
+.notebook{margin-top:30px}.note-item{padding:11px 0;border-top:1px solid #434449}.note-item summary{cursor:pointer;overflow-wrap:anywhere}.note-item>img{max-width:100%;margin-top:12px;background:#fff}
+.note-item .chip-toggle{margin-top:10px}
+@media(max-width:1000px){.journey-rail a{padding:12px 9px}.journey-rail small{display:none}}
+@media(max-width:760px){.journey-rail{grid-template-columns:repeat(2,minmax(0,1fr))}.journey-rail a:nth-child(3){border-bottom:1px solid #6b6964}.journey-rail a:nth-child(5){padding-left:0;border-bottom:0}.picker-bar input{width:100%}}
